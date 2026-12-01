@@ -1,11 +1,13 @@
 import { simulateBattle, type BattleResult } from './battle';
 import { ZONES } from './data';
-import type { Encounter } from './encounter';
+import { makeBossEncounter, makeEncounter, type Encounter } from './encounter';
 import { CHARM_SLOTS, ITEM_BY_ID, ITEMS, itemPrice, sellPrice, sumMods, type Item, type Mods } from './items';
 import type { Rng } from './rng';
-import { pearlCount, type MetaSave } from './save';
+import { candyReward, CHARACTER_BY_ID, characterMods, hardBlessing, isCharacterUnlocked, isHardUnlocked, upgradeEffects } from './meta';
+import { pearlCount, type CharacterId, type MetaSave } from './save';
 import {
   emptyAlloc,
+  PEARL_BLESSING,
   expReward,
   goldReward,
   heroStats,
@@ -48,8 +50,8 @@ export interface Equipped {
 }
 
 /** Chance that a beaten (non-boss) monster drops gear. Luck raises it. */
-export const dropChance = (luk: number, level: number): number =>
-  BASE_DROP + (0.2 * luk) / (luk + level * SP_PER_LEVEL * 0.5 + 10);
+export const dropChance = (luk: number, level: number, mult = 1): number =>
+  (BASE_DROP + (0.2 * luk) / (luk + level * SP_PER_LEVEL * 0.5 + 10)) * mult;
 
 /** One adventure. Gold, gear, levels and stat points reset each run; pearls (in MetaSave) persist. */
 export class Run {
@@ -57,15 +59,26 @@ export class Run {
   exp = 0;
   sp = 0;
   alloc: Alloc = emptyAlloc();
-  battles = START_BATTLES;
-  gold = 0;
+  battles: number;
+  gold: number;
+  readonly hard: boolean;
+  readonly character: CharacterId;
+  /** 星星糖 earned, set by finish(). */
+  candyEarned = 0;
   bossesBeaten = new Set<number>();
   newPearls: number[] = [];
   /** Owned item ids (each item at most once). */
   bag = new Set<string>();
   equipped: Equipped = { weapon: null, armor: null, charms: Array(CHARM_SLOTS).fill(null) };
 
-  constructor(public readonly meta: MetaSave) {}
+  /** Starts a run with the character and mode chosen in the meta save (falling back if not unlocked). */
+  constructor(public readonly meta: MetaSave) {
+    this.hard = meta.hard && isHardUnlocked(meta);
+    this.character = isCharacterUnlocked(meta, meta.character) ? meta.character : 'dango';
+    const up = upgradeEffects(meta);
+    this.battles = START_BATTLES + up.extraBattles;
+    this.gold = up.startGold;
+  }
 
   get over(): boolean {
     return this.battles <= 0;
@@ -76,12 +89,31 @@ export class Run {
     return ids.filter((id): id is string => id !== null).map((id) => ITEM_BY_ID[id]);
   }
 
+  /** Equipment plus character bonuses. */
   mods(): Mods {
-    return sumMods(this.equippedItems());
+    return sumMods([...this.equippedItems(), { mods: characterMods(this.character) }]);
   }
 
-  heroStats(): Fighter {
-    return heroStats(this.alloc, pearlCount(this.meta), this.mods());
+  /** Extra fraction on all stats from pearls (both modes) and the power upgrade. */
+  statBonus(): number {
+    return PEARL_BLESSING * pearlCount(this.meta) + hardBlessing(this.meta) + upgradeEffects(this.meta).powerPct;
+  }
+
+  heroStats(alloc: Alloc = this.alloc): Fighter {
+    return heroStats(alloc, this.statBonus(), this.mods());
+  }
+
+  /** Pearls of the current mode. */
+  get pearls(): boolean[] {
+    return this.hard ? this.meta.hardPearls : this.meta.pearls;
+  }
+
+  encounter(zone: number, rng: Rng): Encounter {
+    return makeEncounter(zone, rng, this.level, this.hard);
+  }
+
+  bossEncounter(zone: number): Encounter {
+    return makeBossEncounter(zone, this.hard);
   }
 
   /** Highest zone the hero may walk into: zone n opens after beating boss n-1 this run. */
@@ -166,7 +198,8 @@ export class Run {
   private rollDrop(enc: Encounter, rng: Rng): string | null {
     const pool = ITEMS.filter((it) => it.tier === enc.zone && !this.bag.has(it.id));
     if (!pool.length) return null;
-    if (rng() >= (enc.isBoss ? BOSS_DROP : dropChance(this.alloc.luk, this.level))) return null;
+    const chance = enc.isBoss ? BOSS_DROP : dropChance(this.alloc.luk, this.level, CHARACTER_BY_ID[this.character].dropMult);
+    if (rng() >= chance) return null;
     return pool[Math.floor(rng() * pool.length)].id;
   }
 
@@ -190,7 +223,7 @@ export class Run {
     const mods = this.mods();
 
     if (result.win) {
-      const exp = expReward(enc.level, zone.expBonus) * (enc.isBoss ? 1.5 : 1) * (1 + mods.expPct);
+      const exp = expReward(enc.level, zone.expBonus) * (enc.isBoss ? 1.5 : 1) * (1 + mods.expPct + upgradeEffects(this.meta).expPct);
       const gold = Math.ceil(
         goldReward(enc.level, zone.goldBonus, this.alloc.luk, this.level) * (enc.isBoss ? 5 : 1) * (1 + mods.goldPct),
       );
@@ -211,9 +244,9 @@ export class Run {
       if (enc.isBoss) {
         this.bossesBeaten.add(enc.zone);
         summary.bossCleared = enc.zone;
-        summary.battlesDelta += WIN_COST + BOSS_BONUS;
-        if (!this.meta.pearls[enc.zone]) {
-          this.meta.pearls[enc.zone] = true;
+        summary.battlesDelta += WIN_COST + BOSS_BONUS + upgradeEffects(this.meta).dragonBattles;
+        if (!this.pearls[enc.zone]) {
+          this.pearls[enc.zone] = true;
           this.newPearls.push(enc.zone);
           summary.newPearl = enc.zone;
         }
@@ -226,9 +259,17 @@ export class Run {
     return { result, summary };
   }
 
-  /** Records the run in the meta save. Call once when the run ends. */
-  finish(): void {
+  /** Records the run in the meta save and pays out 星星糖. Call once when the run ends. */
+  finish(): number {
     this.meta.runs += 1;
     this.meta.bestLevel = Math.max(this.meta.bestLevel, this.level);
+    this.candyEarned = candyReward({
+      level: this.level,
+      bossesBeaten: this.bossesBeaten.size,
+      newPearls: this.newPearls.length,
+      hard: this.hard,
+    });
+    this.meta.candy += this.candyEarned;
+    return this.candyEarned;
   }
 }

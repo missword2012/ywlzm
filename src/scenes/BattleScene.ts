@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import type { HitEvent } from '../core/battle';
+import { heroTex } from '../art/textures';
 import { ZONES } from '../core/data';
 import type { Encounter } from '../core/encounter';
+import { CHARACTER_BY_ID } from '../core/meta';
 import { fmt } from '../core/format';
 import { mulberry32, randomSeed } from '../core/rng';
 import type { BattleSummary } from '../core/run';
@@ -61,7 +63,7 @@ export class BattleScene extends Phaser.Scene {
 
     label(GAME_W / 2, 150, enc.isBoss ? `⚠ 龙宝出现了！` : zone.name, 40, enc.isBoss ? '#ff5d8f' : '#6b3a4a');
 
-    const hero = this.add.image(HERO_X, GROUND_Y, 'hero').setOrigin(0.5, 1).setScale(11);
+    const hero = this.add.image(HERO_X, GROUND_Y, heroTex(run.character)).setOrigin(0.5, 1).setScale(11);
     const enemy = this.add
       .image(ENEMY_X, GROUND_Y, enc.tex)
       .setOrigin(0.5, enc.isBoss ? 0.95 : 1)
@@ -72,7 +74,7 @@ export class BattleScene extends Phaser.Scene {
     this.tweens.add({ targets: hero, alpha: 1, x: HERO_X, duration: 220, ease: 'Back.out' });
     this.tweens.add({ targets: enemy, alpha: 1, x: ENEMY_X, duration: 220, ease: 'Back.out' });
 
-    label(HERO_X, 330, `勇者 Lv ${fmt(run.level)}`, 30);
+    label(HERO_X, 330, `${CHARACTER_BY_ID[run.character].name} Lv ${fmt(run.level)}`, 30);
     label(ENEMY_X, 330, `${enc.name} Lv ${fmt(enc.level)}`, 30);
     const heroBar = this.bar(HERO_X, 380, heroMax, 0x7fe3a0);
     const enemyBar = this.bar(ENEMY_X, 380, enc.stats.maxHp, 0xff7a9a);

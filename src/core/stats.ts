@@ -34,12 +34,13 @@ export const PEARL_BLESSING = 0.15;
 export const PER_POINT: Record<StatKey, number> = { hp: 6, atk: 2, def: 2, agi: 1.5, luk: 1 };
 const HERO_BASE = { hp: 40, atk: 8, def: 4, agi: 0 };
 
-export function heroStats(alloc: Alloc, pearls: number, mods: Mods = emptyMods()): Fighter {
-  const m = 1 + PEARL_BLESSING * pearls;
+/** `bonus` is the extra fraction on all stats from pearls and upgrades (0.3 = +30%). */
+export function heroStats(alloc: Alloc, bonus: number, mods: Mods = emptyMods()): Fighter {
+  const m = 1 + bonus;
   return {
-    maxHp: (HERO_BASE.hp + alloc.hp * PER_POINT.hp) * m * (1 + mods.hpPct),
-    atk: (HERO_BASE.atk + alloc.atk * PER_POINT.atk) * m * (1 + mods.atkPct),
-    def: (HERO_BASE.def + alloc.def * PER_POINT.def) * m * (1 + mods.defPct),
+    maxHp: (HERO_BASE.hp + alloc.hp * PER_POINT.hp) * m * Math.max(0.1, 1 + mods.hpPct),
+    atk: (HERO_BASE.atk + alloc.atk * PER_POINT.atk) * m * Math.max(0.1, 1 + mods.atkPct),
+    def: (HERO_BASE.def + alloc.def * PER_POINT.def) * m * Math.max(0.1, 1 + mods.defPct),
     agi: (HERO_BASE.agi + alloc.agi * PER_POINT.agi) * m,
     comboBonus: mods.combo,
     critBonus: mods.crit,

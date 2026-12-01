@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
-import { itemTex, makeAllTextures } from '../art/textures';
+import { heroTex, itemTex, makeAllTextures } from '../art/textures';
+import { CHARACTER_IDS } from '../core/save';
 import { ITEMS } from '../core/items';
 import { state } from '../state';
 
 const ICON_KEYS = [
   'pearl_empty',
-  'hero',
+  ...CHARACTER_IDS.map(heroTex),
   ...Array.from({ length: 6 }, (_, i) => `pearl_${i}`),
   ...ITEMS.map((it) => itemTex(it.id)),
 ];

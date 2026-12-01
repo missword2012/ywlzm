@@ -153,7 +153,7 @@ export const ROCK = [
   '................',
 ];
 
-export const ALL_TEMPLATES: Record<string, string[]> = { HERO, SLIME, BUNNY, SHROOM, DRAGON, PEARL, TREE, ROCK };
+
 
 // 10x10 item icons. x = item colour, h = highlight, d = darker shade, e = ink, g = leaf green.
 export const ITEM_ICONS: Record<string, string[]> = {
@@ -180,4 +180,40 @@ export const ITEM_ICONS: Record<string, string[]> = {
   jar: ['..oooooo..', '..oddddo..', '...oxxo...', '.ooxxxxoo.', 'oxhxxxxxxo', 'oxxxxxxxxo', 'oxxxhxxxxo', 'oxxxxxxxxo', '.oxxxxxxo.', '..oooooo..'],
   glasses: ['..........', '..........', 'oooo..oooo', 'oxho..oxho', 'oxxooooxxo', 'oxxo..oxxo', 'oooo..oooo', '..........', '..........', '..........'],
   clip: ['..........', 'oo......oo', 'oxo....oxo', 'oxhoooohxo', 'oxxoxxoxxo', 'oxo.oo.oxo', 'oo......oo', '..........', '..........', '..........'],
+};
+
+// Unlockable characters reuse the hero's face and body (rows 6+) with different heads.
+// h = hair/fur, p = inner ear, w = white.
+export const HERO_BUNNY = [
+  '....oo....oo....',
+  '...owpo..owpo...',
+  '...owpo..owpo...',
+  '..oooooooooooo..',
+  '.owwwwwwwwwwwwo.',
+  '.owwwwwwwwwwwwo.',
+  ...HERO.slice(6),
+];
+
+export const HERO_BEAR = [
+  '................',
+  '..ooo......ooo..',
+  '.ohpho....ohpho.',
+  '.ohhoooooooohho.',
+  '..ohhhhhhhhhho..',
+  '.ohhhhhhhhhhhho.',
+  ...HERO.slice(6),
+];
+
+export const HERO_FOX = [
+  '..o..........o..',
+  '.oho........oho.',
+  '.ohpo......opho.',
+  '.ohhoooooooohho.',
+  '..ohhhhhhhhhho..',
+  '.ohhhwhhhhwhhho.',
+  ...HERO.slice(6),
+];
+
+export const ALL_TEMPLATES: Record<string, string[]> = {
+  HERO, HERO_BUNNY, HERO_BEAR, HERO_FOX, SLIME, BUNNY, SHROOM, DRAGON, PEARL, TREE, ROCK,
 };

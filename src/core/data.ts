@@ -209,3 +209,11 @@ export const HERO_PALETTE: Record<string, string> = {
   b: '#ffaec5',
   k: MOUTH,
 };
+
+/** Sprite palettes per character (template chosen in art/textures.ts). */
+export const CHARACTER_PALETTES: Record<string, Record<string, string>> = {
+  dango: HERO_PALETTE,
+  bunny: { ...HERO_PALETTE, r: '#ff9ec7', w: '#ffffff', p: '#ffb3cf' },
+  bear: { ...HERO_PALETTE, r: '#7fc7ff', h: '#c98a5a', p: '#ffc9a8' },
+  fox: { ...HERO_PALETTE, r: '#7fe3a0', h: '#ff9a4d', p: '#fff1e0', w: '#ffffff' },
+};

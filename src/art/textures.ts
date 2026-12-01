@@ -1,10 +1,14 @@
 import Phaser from 'phaser';
-import { HERO_PALETTE, TOWN_TILES, ZONES, type TilePalette } from '../core/data';
+import { CHARACTER_PALETTES, TOWN_TILES, ZONES, type TilePalette } from '../core/data';
+import { CHARACTER_IDS } from '../core/save';
 import { bossTex, monsterTex } from '../core/encounter';
 import { mulberry32 } from '../core/rng';
 import { Kind, KINDS, TILE } from '../core/world';
 import { ITEMS } from '../core/items';
-import { BUNNY, DRAGON, HERO, ITEM_ICONS, PEARL, ROCK, SHROOM, SLIME, TREE } from './templates';
+import { BUNNY, DRAGON, HERO, HERO_BEAR, HERO_BUNNY, HERO_FOX, ITEM_ICONS, PEARL, ROCK, SHROOM, SLIME, TREE } from './templates';
+
+const HERO_TEMPLATES = { dango: HERO, bunny: HERO_BUNNY, bear: HERO_BEAR, fox: HERO_FOX };
+export const heroTex = (id: string): string => `hero_${id}`;
 
 type Palette = Record<string, string>;
 const TEMPLATE_BY_ID = { slime: SLIME, bunny: BUNNY, shroom: SHROOM, dragon: DRAGON };
@@ -124,7 +128,7 @@ function makeHouse(scene: Phaser.Scene) {
 export function makeAllTextures(scene: Phaser.Scene): void {
   makeTileset(scene);
   makeHouse(scene);
-  spriteTexture(scene, 'hero', HERO, HERO_PALETTE);
+  for (const id of CHARACTER_IDS) spriteTexture(scene, heroTex(id), HERO_TEMPLATES[id], CHARACTER_PALETTES[id]);
   ZONES.forEach((z, zi) => {
     z.species.forEach((sp, si) => spriteTexture(scene, monsterTex(zi, si), TEMPLATE_BY_ID[sp.template], sp.palette));
     spriteTexture(scene, bossTex(zi), DRAGON, z.boss.palette);

@@ -114,8 +114,8 @@ export function describeMods(m: Partial<Mods>): string[] {
   return out;
 }
 
-/** Sums equipped items. Lifesteal and revive don't stack: the best one counts. */
-export function sumMods(items: Item[]): Mods {
+/** Sums modifier sources (items, character). Lifesteal and revive don't stack: the best one counts. */
+export function sumMods(items: { mods: Partial<Mods> }[]): Mods {
   const out = emptyMods();
   for (const it of items) {
     for (const [k, v] of Object.entries(it.mods) as [keyof Mods, number][]) {

@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
 declare const process: { env: Record<string, string | undefined> };
 import { simulateBattle } from '../src/core/battle';
 import { ZONES } from '../src/core/data';
-import { makeBossEncounter, makeEncounter } from '../src/core/encounter';
+import type { Encounter } from '../src/core/encounter';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { Run } from '../src/core/run';
-import { freshMeta, pearlCount, type MetaSave } from '../src/core/save';
+import { freshMeta, hardPearlCount, pearlCount, type MetaSave } from '../src/core/save';
+import { buyUpgrade, CHARACTERS, isCharacterUnlocked, isHardUnlocked, UPGRADES, upgradeCost } from '../src/core/meta';
 import type { Preset } from '../src/core/stats';
 import { ITEM_BY_ID, type Item } from '../src/core/items';
 
@@ -44,7 +45,7 @@ function shop(run: Run, enabled: boolean): void {
   }
 }
 
-function winRate(run: Run, makeEnc: (r: Rng) => ReturnType<typeof makeBossEncounter>, rng: Rng, n = 40): number {
+function winRate(run: Run, makeEnc: (r: Rng) => Encounter, rng: Rng, n = 40): number {
   let wins = 0;
   for (let i = 0; i < n; i++) if (simulateBattle(run.heroStats(), makeEnc(rng).stats, rng).win) wins++;
   return wins / n;
@@ -61,34 +62,66 @@ function playRun(meta: MetaSave, seed: number, preset: Preset, buyGear = true) {
     shop(run, buyGear);
     const next = run.unlockedZone;
     let enc;
-    if (!run.bossesBeaten.has(next) && winRate(run, () => makeBossEncounter(next), probe, 20) >= 0.7) {
-      enc = makeBossEncounter(next);
+    if (!run.bossesBeaten.has(next) && winRate(run, () => run.bossEncounter(next), probe, 20) >= 0.7) {
+      enc = run.bossEncounter(next);
     } else {
       let zone = next;
-      while (zone > 0 && winRate(run, (r) => makeEncounter(zone, r, run.level), probe) < 0.65) zone--;
-      enc = makeEncounter(zone, rng, run.level);
+      while (zone > 0 && winRate(run, (r) => run.encounter(zone, r), probe) < 0.65) zone--;
+      enc = run.encounter(zone, rng);
     }
     const { summary: sm } = run.fight(enc, rng);
     if (process.env.TRACE && meta.runs === 0) console.log(`${enc.isBoss ? 'BOSS ' : ''}z${enc.zone} m${enc.level} ${sm.win ? 'W' : 'L'} lv ${sm.levelBefore}->${sm.levelAfter} b=${run.battles} gear=${run.equippedItems().map((i) => i.id).join(',')}`);
     fights++;
   }
-  run.finish();
-  return { level: run.level, bosses: run.bossesBeaten.size, fights, pearls: pearlCount(meta), gear: run.equippedItems().map((i) => i.name).join(' ') };
+  const candy = run.finish();
+  return { hard: run.hard, char: run.character, level: run.level, bosses: run.bossesBeaten.size, candy };
 }
+
+/** Between runs: spend 星星糖 on the cheapest upgrade, pick the newest character, switch to hard when unlocked. */
+function betweenRuns(meta: MetaSave): void {
+  for (;;) {
+    const options = UPGRADES.filter((u) => meta.upgrades[u.id] < u.max)
+      .map((u) => ({ u, cost: upgradeCost(u, meta.upgrades[u.id]) }))
+      .filter((o) => o.cost <= meta.candy)
+      .sort((a, b) => a.cost - b.cost);
+    if (!options.length) break;
+    buyUpgrade(meta, options[0].u.id);
+  }
+  const unlocked = CHARACTERS.filter((c) => isCharacterUnlocked(meta, c.id));
+  meta.character = unlocked[unlocked.length - 1].id;
+  meta.hard = isHardUnlocked(meta);
+}
+
+const RUNS = 30;
+
+function campaign(preset: Preset, gear: boolean) {
+  const meta = freshMeta();
+  const rows = [];
+  for (let r = 1; r <= RUNS; r++) {
+    const row = playRun(meta, 1000 + r, preset, gear);
+    rows.push({ run: r, ...row, pearls: pearlCount(meta), hardPearls: hardPearlCount(meta), totalCandy: meta.candy });
+    betweenRuns(meta);
+  }
+  return { rows, meta };
+}
+
+const firstRunWith = (rows: { pearls: number; run: number }[], n: number) => rows.find((r) => r.pearls >= n)?.run ?? Infinity;
 
 describe('balance simulation', () => {
   for (const [preset, gear] of [['attack', true], ['balanced', true], ['attack', false]] as [Preset, boolean][]) {
     it(`campaign with ${preset} preset, gear ${gear}`, () => {
-      const meta = freshMeta();
-      const rows = [];
-      for (let r = 1; r <= 12; r++) rows.push({ run: r, ...playRun(meta, 1000 + r, preset, gear) });
-      console.log(`\n[${preset}${gear ? ' + gear' : ' no gear'}]`);
+      const { rows } = campaign(preset, gear);
+      console.log(`\n[${preset}${gear ? ' + gear' : ' no gear'}]  all pearls by run ${firstRunWith(rows, ZONES.length)}`);
       console.table(rows);
       // First run should at least clear the first dragon; finishing everything should take several runs.
       expect(rows[0].bosses).toBeGreaterThanOrEqual(1);
       expect(rows[0].pearls).toBeLessThan(ZONES.length);
-      // A well-geared attack build should finish the campaign, just not in one go.
-      if (preset === 'attack' && gear) expect(rows.at(-1)!.pearls).toBe(ZONES.length);
+      // Upgrades must eventually carry every play style through the normal campaign.
+      expect(firstRunWith(rows, ZONES.length)).toBeLessThanOrEqual(25);
+      // Hard mode is the long tail: progress is possible but not an instant clear.
+      const firstHard = rows.find((r) => r.hard);
+      expect(firstHard?.hardPearls ?? 0).toBeGreaterThan(0);
+      expect(firstHard?.hardPearls ?? 0).toBeLessThan(ZONES.length);
     });
   }
 });

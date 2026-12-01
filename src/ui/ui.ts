@@ -2,10 +2,19 @@ import { ZONES } from '../core/data';
 import { fmt } from '../core/format';
 import { CHARM_SLOTS, describeMods, ITEM_BY_ID, ITEMS, itemPrice, sellPrice, SLOT_LABEL, type Item } from '../core/items';
 import type { BattleSummary, Run } from '../core/run';
-import { pearlCount, saveMeta, type MetaSave } from '../core/save';
+import {
+  buyUpgrade,
+  CHARACTER_BY_ID,
+  CHARACTERS,
+  HARD_LEVEL_MULT,
+  isCharacterUnlocked,
+  isHardUnlocked,
+  UPGRADES,
+  upgradeCost,
+} from '../core/meta';
+import { exportMeta, hardPearlCount, importMeta, pearlCount, saveMeta, type MetaSave } from '../core/save';
 import {
   emptyAlloc,
-  heroStats,
   PRESET_LABEL,
   splitByPreset,
   STAT_KEYS,
@@ -54,11 +63,12 @@ function openModal(build: (panel: HTMLElement, close: () => void) => void, extra
   build(panel, () => backdrop.remove());
 }
 
-function pearlRow(meta: MetaSave, highlight: number | null = null): HTMLElement {
-  const row = h('div', 'pearls');
+function pearlRow(meta: MetaSave, highlight: number | null = null, hard = false): HTMLElement {
+  const row = h('div', `pearls${hard ? ' hard' : ''}`);
+  const owned = hard ? meta.hardPearls : meta.pearls;
   ZONES.forEach((z, i) => {
-    const img = icon(meta.pearls[i] ? `pearl_${i}` : 'pearl_empty', 'pearl');
-    img.title = meta.pearls[i] ? z.boss.pearlName : '？？？';
+    const img = icon(owned[i] ? `pearl_${i}` : 'pearl_empty', 'pearl');
+    img.title = owned[i] ? `${z.boss.pearlName}${hard ? '（困难）' : ''}` : '？？？';
     if (i === highlight) img.classList.add('new');
     row.append(img);
   });
@@ -67,21 +77,167 @@ function pearlRow(meta: MetaSave, highlight: number | null = null): HTMLElement 
 
 // ---------- Title ----------
 
-export function showTitle(meta: MetaSave, onStart: () => void): () => void {
+export interface TitleHandlers {
+  onStart: () => void;
+  /** Character or mode changed (the scene redraws its sprites). */
+  onChange: () => void;
+  /** A save was imported: rebuild the whole title. */
+  onReload: () => void;
+}
+
+export function showTitle(meta: MetaSave, handlers: TitleHandlers): () => void {
   const el = h('div', 'title-screen');
-  el.append(h('div', 'logo', '圆我龙珠梦'), h('div', 'subtitle', '收集六颗宝珠，圆一个小小的梦'));
-  el.append(pearlRow(meta));
-  if (pearlCount(meta) === ZONES.length) el.append(h('div', 'dream', '✨ 梦想成真！六颗宝珠都在你身边 ✨'));
-  const info = h('div', 'title-info');
-  info.append(
-    h('div', '', `已收集宝珠 ${pearlCount(meta)} / ${ZONES.length}（每颗全属性 +15%）`),
-    h('div', '', `最高等级 Lv ${fmt(meta.bestLevel)} · 冒险次数 ${meta.runs}`),
-  );
-  el.append(info);
-  el.append(button('开始冒险', onStart, 'btn big'));
-  el.append(h('div', 'hint', '方向键 / WASD 移动，手机上按住屏幕朝那个方向走'));
   root().append(el);
+
+  const render = () => {
+    el.replaceChildren();
+    el.append(h('div', 'logo', '圆我龙珠梦'), h('div', 'subtitle', '收集六颗宝珠，圆一个小小的梦'));
+    el.append(pearlRow(meta));
+    if (isHardUnlocked(meta)) el.append(pearlRow(meta, null, true));
+    if (pearlCount(meta) === ZONES.length && hardPearlCount(meta) === ZONES.length) {
+      el.append(h('div', 'dream', '✨ 困难宝珠也集齐了，你是真正的圆梦勇者！✨'));
+    } else if (pearlCount(meta) === ZONES.length) el.append(h('div', 'dream', '✨ 梦想成真！困难模式已开启 ✨'));
+
+    const card = h('div', 'title-card');
+    // characters
+    const chars = h('div', 'chars');
+    for (const c of CHARACTERS) {
+      const unlocked = isCharacterUnlocked(meta, c.id);
+      const b = h('button', `char${meta.character === c.id ? ' active' : ''}${unlocked ? '' : ' locked'}`);
+      b.type = 'button';
+      b.append(icon(heroTexKey(c.id), 'char-icon'), h('span', 'char-name', unlocked ? c.name : `🔒${c.unlockPearls}颗`));
+      b.title = unlocked ? c.blurb : `收集 ${c.unlockPearls} 颗宝珠解锁`;
+      b.addEventListener('click', () => {
+        if (!unlocked) return;
+        meta.character = c.id;
+        saveMeta(meta);
+        render();
+        handlers.onChange();
+      });
+      chars.append(b);
+    }
+    card.append(chars, h('div', 'char-blurb', CHARACTER_BY_ID[meta.character].blurb));
+
+    // mode
+    if (isHardUnlocked(meta)) {
+      const modes = h('div', 'tabs');
+      for (const [hard, label] of [[false, '普通模式'], [true, '困难模式']] as const) {
+        const b = button(label, () => {
+          meta.hard = hard;
+          saveMeta(meta);
+          render();
+          handlers.onChange();
+        }, `tab${meta.hard === hard ? ' active' : ''}${hard ? ' hard' : ''}`);
+        modes.append(b);
+      }
+      card.append(modes);
+      if (meta.hard) card.append(h('div', 'note', `怪物等级 ×${HARD_LEVEL_MULT}，龙宝更凶；困难宝珠每颗全属性再 +10%，星星糖翻倍`));
+    } else {
+      card.append(h('div', 'note', '集齐六颗宝珠后开启困难模式'));
+    }
+    el.append(card);
+
+    el.append(button(meta.hard && isHardUnlocked(meta) ? '开始困难冒险' : '开始冒险', handlers.onStart, 'btn big'));
+    const row = h('div', 'row');
+    row.append(
+      button(`★ 星星糖 ${fmt(meta.candy)}`, () => openUpgrades(meta, render), 'btn small candy'),
+      button('存档', () => openSave(meta, handlers.onReload), 'btn small ghost'),
+    );
+    el.append(row);
+    el.append(h('div', 'title-info', `最高等级 Lv ${fmt(meta.bestLevel)} · 冒险 ${meta.runs} 次`));
+    el.append(h('div', 'hint', '方向键 / WASD 移动，手机上按住屏幕朝那个方向走'));
+  };
+  render();
   return () => el.remove();
+}
+
+const heroTexKey = (id: string): string => `hero_${id}`;
+
+// ---------- 星星糖 upgrades ----------
+
+export function openUpgrades(meta: MetaSave, onClose: () => void): void {
+  openModal((panel, close) => {
+    const candy = h('div', 'gold candy-chip');
+    const list = h('div', 'item-list');
+    panel.append(h('div', 'panel-title', '星星糖商店'), candy, h('div', 'note', '永久强化，每局都有效'), list);
+    panel.append(button('关闭', () => (close(), onClose()), 'btn big'));
+    const render = () => {
+      candy.textContent = `★ ${fmt(meta.candy)}`;
+      list.replaceChildren();
+      for (const u of UPGRADES) {
+        const lv = meta.upgrades[u.id];
+        const maxed = lv >= u.max;
+        const cost = upgradeCost(u, lv);
+        const row = h('div', 'item-row');
+        const info = h('div', 'item-info');
+        const name = h('div', 'item-name', u.name);
+        name.append(h('span', 'item-tag', `${lv} / ${u.max}`));
+        info.append(name, h('div', 'item-mods', lv > 0 ? `现在：${u.desc(lv)}` : '还没有强化'));
+        if (!maxed) info.append(h('div', 'item-mods next', `下一级：${u.desc(lv + 1)}`));
+        const b = button(maxed ? '已满' : `★ ${fmt(cost)}`, () => {
+          buyUpgrade(meta, u.id);
+          saveMeta(meta);
+          render();
+        }, 'btn tiny');
+        b.disabled = maxed || meta.candy < cost;
+        const act = h('div', 'item-actions');
+        act.append(b);
+        row.append(info, act);
+        list.append(row);
+      }
+    };
+    render();
+  }, 'wide');
+}
+
+// ---------- save export / import ----------
+
+export function openSave(meta: MetaSave, onImported: () => void): void {
+  openModal((panel, close) => {
+    panel.append(h('div', 'panel-title', '存档'));
+    panel.append(h('div', 'note', '复制下面的存档码保存起来，换设备时粘贴导入即可'));
+    const out = h('textarea', 'save-code');
+    out.readOnly = true;
+    out.value = exportMeta(meta);
+    const copyMsg = h('div', 'note');
+    panel.append(
+      out,
+      button('复制存档码', async () => {
+        out.select();
+        try {
+          await navigator.clipboard.writeText(out.value);
+          copyMsg.textContent = '已复制 ✓';
+        } catch {
+          copyMsg.textContent = '自动复制失败，请长按/手动复制上面的文字';
+        }
+      }, 'btn small'),
+      copyMsg,
+    );
+
+    const input = h('textarea', 'save-code');
+    input.placeholder = '在这里粘贴存档码…';
+    const msg = h('div', 'note');
+    panel.append(
+      h('div', 'line', '导入存档'),
+      input,
+      button('导入（会覆盖当前进度）', () => {
+        let next: MetaSave;
+        try {
+          next = importMeta(input.value);
+        } catch (e) {
+          msg.textContent = (e as Error).message;
+          msg.classList.add('minus');
+          return;
+        }
+        Object.assign(meta, next);
+        saveMeta(meta);
+        close();
+        onImported();
+      }, 'btn small ghost'),
+      msg,
+    );
+    panel.append(button('关闭', close, 'btn big'));
+  });
 }
 
 // ---------- HUD ----------
@@ -227,7 +383,7 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
       remain.textContent = `可用点数 ${fmt(left())}`;
       const sum = emptyAlloc();
       for (const k of STAT_KEYS) sum[k] = run.alloc[k] + pending[k];
-      const s = heroStats(sum, pearlCount(meta));
+      const s = run.heroStats(sum);
       const shown: Record<StatKey, number> = { hp: s.maxHp, atk: s.atk, def: s.def, agi: s.agi, luk: sum.luk };
       for (const k of STAT_KEYS) {
         const r = rows.get(k)!;
@@ -269,8 +425,9 @@ export function openBattleResult(summary: BattleSummary, enemyName: string, onCo
     if (summary.newPearl !== null) {
       const z = ZONES[summary.newPearl];
       const box = h('div', 'pearl-get');
-      box.append(icon(`pearl_${summary.newPearl}`, 'pearl big'), h('div', '', `得到了「${z.boss.pearlName}」！`));
-      box.append(h('div', 'note', '每颗宝珠永久提升全属性 15%'));
+      const hard = state.run?.hard ?? false;
+      box.append(icon(`pearl_${summary.newPearl}`, 'pearl big'), h('div', '', `得到了「${z.boss.pearlName}」${hard ? '（困难）' : ''}！`));
+      box.append(h('div', 'note', hard ? '每颗困难宝珠永久提升全属性 10%' : '每颗宝珠永久提升全属性 15%'));
       panel.append(box);
     }
     panel.append(button('继续', () => (close(), onContinue()), 'btn big'));
@@ -292,7 +449,7 @@ export function openConfirm(title: string, lines: string[], yes: string, no: str
 export function openMenu(onResume: () => void, onGiveUp: () => void): void {
   openModal((panel, close) => {
     panel.append(h('div', 'panel-title', '菜单'));
-    panel.append(pearlRow(state.meta));
+    panel.append(pearlRow(state.meta, null, state.run?.hard ?? false));
     panel.append(button('继续冒险', () => (close(), onResume()), 'btn big'));
     panel.append(button('结束本局', () => (close(), onGiveUp()), 'btn ghost'));
   });
@@ -307,9 +464,12 @@ export function openRunEnd(run: Run, meta: MetaSave, onAgain: () => void, onTitl
       h('div', '', run.level >= meta.bestLevel ? '🎉 新纪录！' : `最高纪录 Lv ${fmt(meta.bestLevel)}`),
       h('div', '', `本局击败龙宝 ${run.bossesBeaten.size} 只`),
     );
-    if (run.newPearls.length) list.append(h('div', 'plus', `新宝珠：${run.newPearls.map((z) => ZONES[z].boss.pearlName).join('、')}`));
+    if (run.newPearls.length) {
+      list.append(h('div', 'plus', `新${run.hard ? '困难' : ''}宝珠：${run.newPearls.map((z) => ZONES[z].boss.pearlName).join('、')}`));
+    }
+    list.append(h('div', 'candy-get', `★ 星星糖 +${fmt(run.candyEarned)}（共 ${fmt(meta.candy)}）`));
     panel.append(list);
-    panel.append(pearlRow(meta));
+    panel.append(pearlRow(meta, null, run.hard));
     if (pearlCount(meta) === ZONES.length) panel.append(h('div', 'dream', '✨ 六颗宝珠集齐，梦想成真！✨'));
     const row = h('div', 'row');
     row.append(button('再来一局', () => (close(), onAgain()), 'btn'), button('回到标题', () => (close(), onTitle()), 'btn ghost'));

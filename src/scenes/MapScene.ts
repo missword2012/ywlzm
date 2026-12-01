@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
+import { heroTex } from '../art/textures';
 import { ZONES } from '../core/data';
-import { makeBossEncounter, makeEncounter, type Encounter } from '../core/encounter';
+import { zoneRange, type Encounter } from '../core/encounter';
+import { fmt } from '../core/format';
 import { mulberry32, randomSeed, type Rng } from '../core/rng';
 import { Run, type BattleSummary } from '../core/run';
 import { saveMeta } from '../core/save';
@@ -62,7 +64,7 @@ export class MapScene extends Phaser.Scene {
       });
 
     const sp = this.world.spawn;
-    this.hero = this.add.image(sp.col * TILE + TILE / 2, sp.row * TILE + TILE / 2, 'hero').setOrigin(0.5, 0.9);
+    this.hero = this.add.image(sp.col * TILE + TILE / 2, sp.row * TILE + TILE / 2, heroTex(run.character)).setOrigin(0.5, 0.9);
 
     const cam = this.cameras.main;
     cam.setZoom(ZOOM).setBounds(0, 0, COLS * TILE, ROWS * TILE).setRoundPixels(true);
@@ -106,7 +108,7 @@ export class MapScene extends Phaser.Scene {
       if (this.gauge >= this.gaugeNeed) {
         this.gauge = 0;
         this.gaugeNeed = 0.7 + this.rng() * 0.6;
-        this.startBattle(makeEncounter(zone, this.rng, requireRun().level));
+        this.startBattle(requireRun().encounter(zone, this.rng));
         return;
       }
     }
@@ -158,12 +160,17 @@ export class MapScene extends Phaser.Scene {
   }
 
   private offerBoss(b: BossSprite): void {
-    const enc = makeBossEncounter(b.zone);
+    const run = requireRun();
+    const enc = run.bossEncounter(b.zone);
     const boss = ZONES[b.zone].boss;
     this.busy = true;
     openConfirm(
       `${boss.name}`,
-      [`Lv ${enc.level.toLocaleString()}`, `守护着「${boss.pearlName}」`, '打赢它就能过桥，还能多 3 次战斗'],
+      [
+        `Lv ${fmt(enc.level)}`,
+        run.pearls[b.zone] ? `「${boss.pearlName}」已经拿到啦` : `守护着「${boss.pearlName}」${run.hard ? '（困难）' : ''}`,
+        '打赢它就能过桥，还能多拿几次战斗',
+      ],
       '挑战！',
       '再想想',
       () => this.startBattle(enc),
@@ -252,7 +259,9 @@ export class MapScene extends Phaser.Scene {
   private refreshHud(): void {
     const row = Math.floor(this.hero.y / TILE);
     const zone = zoneOfRow(row);
-    const name = zone < 0 ? '小镇 · 安全' : `${ZONES[zone].name} Lv${ZONES[zone].lo}~${ZONES[zone].hi}`;
-    this.hud.update(requireRun(), name, this.gauge / this.gaugeNeed);
+    const run = requireRun();
+    const r = zone >= 0 ? zoneRange(zone, run.hard) : null;
+    const name = r ? `${ZONES[zone].name}${run.hard ? '·困难' : ''} Lv${fmt(r.lo)}~${fmt(r.hi)}` : '小镇 · 安全';
+    this.hud.update(run, name, this.gauge / this.gaugeNeed);
   }
 }
