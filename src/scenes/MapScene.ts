@@ -11,7 +11,7 @@ import { Run, type BattleSummary } from '../core/run';
 import { saveMeta } from '../core/save';
 import { buildWorld, COLS, isBlocked, isRiverRow, Kind, KINDS, ROWS, TILE, TOWN_PALETTE, zoneOfRow, type World } from '../core/world';
 import { FONT, requireRun, state } from '../state';
-import { Hud, isModalOpen, openAlloc, openConfirm, openGear, openMenu, openRunEnd } from '../ui/ui';
+import { Hud, isModalOpen, openAlloc, openConfirm, openGear, openMenu, openRunEnd, showToast } from '../ui/ui';
 
 const ZOOM = 4;
 const SPEED = 62; // world px per second
@@ -133,8 +133,12 @@ export class MapScene extends Phaser.Scene {
       if (this.gauge >= this.gaugeNeed) {
         this.gauge = 0;
         this.gaugeNeed = 0.7 + this.rng() * 0.6;
-        this.startBattle(requireRun().encounter(zone, this.rng));
-        return;
+        const enc = requireRun().encounterOrScare(zone, this.rng);
+        if (enc) {
+          this.startBattle(enc);
+          return;
+        }
+        showToast(`${ZONES[zone].species[0].name}们看到你就逃跑了～ 去更远的地方吧`);
       }
     }
     this.refreshHud();

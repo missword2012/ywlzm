@@ -591,3 +591,14 @@ function soundToggles(meta: MetaSave): HTMLElement {
   render();
   return row;
 }
+
+// ---------- toast ----------
+
+/** Brief message at the top of the screen that fades by itself. */
+export function showToast(text: string): void {
+  root().querySelector('.toast')?.remove();
+  const t = h('div', 'toast', text);
+  root().append(t);
+  setTimeout(() => t.classList.add('out'), 1600);
+  setTimeout(() => t.remove(), 2100);
+}

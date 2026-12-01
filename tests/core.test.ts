@@ -118,3 +118,21 @@ describe('world', () => {
     expect(isBlocked(w, w.spawn.col * TILE + 8, w.spawn.row * TILE + 8)).toBe(false);
   });
 });
+
+describe('anti-grind rules', () => {
+  it('spawns never fall below 10% of the hero level (within the zone range)', () => {
+    const rng = mulberry32(9);
+    for (let i = 0; i < 200; i++) expect(rollMonsterLevel(2, rng, 3000)).toBeGreaterThanOrEqual(300);
+    // the floor is capped at the zone's top level
+    for (let i = 0; i < 50; i++) expect(rollMonsterLevel(1, rng, 1e9)).toBe(ZONES[1].hi);
+  });
+
+  it('weak monsters flee only while a further zone is open', () => {
+    const run = new Run(freshMeta());
+    run.level = 1e6;
+    expect(run.encounterOrScare(0, mulberry32(1))).not.toBeNull(); // nowhere further to go
+    run.bossesBeaten.add(0);
+    expect(run.encounterOrScare(0, mulberry32(1))).toBeNull();
+    expect(run.encounterOrScare(1, mulberry32(1))).not.toBeNull(); // frontier zone always fights
+  });
+});

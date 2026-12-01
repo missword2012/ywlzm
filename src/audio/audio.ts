@@ -198,6 +198,8 @@ export const audio = new AudioEngine();
 /** Short vibration on phones that support it (respects the sound-effects switch). */
 export function buzz(pattern: number | number[]): void {
   if (!audioSettings.sfx) return;
+  // Chrome logs an error if vibrate() runs before the user has interacted with the page
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   try {
     navigator.vibrate?.(pattern);
   } catch {

@@ -26,6 +26,8 @@ export const LOSS_COST = 3;
 /** Beating a boss refunds its own cost and grants this many extra battles. */
 export const BOSS_BONUS = 2;
 const BASE_DROP = 0.04;
+/** See Run.encounterOrScare. */
+export const SCARE_RATIO = 0.2;
 const BOSS_DROP = 0.3;
 
 export interface BattleSummary {
@@ -110,6 +112,19 @@ export class Run {
 
   encounter(zone: number, rng: Rng): Encounter {
     return makeEncounter(zone, rng, this.level, this.hard);
+  }
+
+  /** Monsters below this fraction of the hero's level run away instead of costing a battle. */
+  static scareRatio = SCARE_RATIO;
+
+  /**
+   * A random encounter, or null when the monster is too weak to bother and flees.
+   * Only happens while a further zone is open, so there is always something worth fighting.
+   */
+  encounterOrScare(zone: number, rng: Rng): Encounter | null {
+    const enc = this.encounter(zone, rng);
+    const canGoFurther = zone < this.unlockedZone;
+    return canGoFurther && enc.level < this.level * Run.scareRatio ? null : enc;
   }
 
   bossEncounter(zone: number): Encounter {

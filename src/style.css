@@ -226,3 +226,20 @@ img.icon, img.pearl { image-rendering: pixelated; }
 @media (max-aspect-ratio: 10/16), (pointer: coarse) {
   #app { border-radius: 0; box-shadow: none; }
 }
+
+.toast {
+  position: absolute;
+  left: 50%;
+  top: calc(18cqw + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  max-width: 86cqw;
+  background: rgba(255, 255, 255, 0.95);
+  border: 0.5cqw solid var(--pink);
+  border-radius: 99cqw;
+  padding: 1.2cqw 4cqw;
+  font-size: 3.6cqw;
+  text-align: center;
+  animation: rise 0.2s ease-out;
+  transition: opacity 0.5s;
+}
+.toast.out { opacity: 0; }

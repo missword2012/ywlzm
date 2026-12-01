@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "sim": "vitest run tests/balance.test.ts",
+    "sim": "SIM_REPORT=1 vitest run tests/report.test.ts",
     "icons": "node --experimental-strip-types --no-warnings scripts/make-icons.mts"
   },
   "dependencies": {

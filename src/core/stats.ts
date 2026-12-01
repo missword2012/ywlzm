@@ -32,7 +32,7 @@ export const PEARL_BLESSING = 0.15;
 
 /** How much one stat point is worth for each stat. */
 export const PER_POINT: Record<StatKey, number> = { hp: 6, atk: 2, def: 2, agi: 1.5, luk: 1 };
-const HERO_BASE = { hp: 40, atk: 8, def: 4, agi: 0 };
+const HERO_BASE = { hp: 50, atk: 10, def: 5, agi: 0 };
 
 /** `bonus` is the extra fraction on all stats from pearls and upgrades (0.3 = +30%). */
 export function heroStats(alloc: Alloc, bonus: number, mods: Mods = emptyMods()): Fighter {
@@ -61,9 +61,13 @@ export function monsterStats(level: number, mult: StatMult): Fighter {
 /** Cumulative exp needed to reach a level. Quadratic, so beating a stronger monster can jump many levels. */
 export const expForLevel = (level: number): number => 10 * (level - 1) ** 2;
 export const levelFromExp = (exp: number): number => 1 + Math.floor(Math.sqrt(exp / 10));
-/** Beating a monster of your own level roughly doubles your level (sqrt(1 + 30/10) = 2). */
-export const EXP_K = 30;
-export const expReward = (monsterLevel: number, bonus: number): number => EXP_K * monsterLevel ** 2 * bonus;
+/**
+ * Exp per win is k * monsterLevel². With k = 26, beating a monster of your own level multiplies
+ * your level by about 1.9 (sqrt(1 + 26/10)). Tuned with `npm run sim`; mutable only so the
+ * report can try other values.
+ */
+export const expTuning = { k: 26 };
+export const expReward = (monsterLevel: number, bonus: number): number => expTuning.k * monsterLevel ** 2 * bonus;
 
 export function goldReward(monsterLevel: number, bonus: number, luk: number, heroLevel: number): number {
   const luckMult = 1 + (2 * luk) / (luk + heroLevel * SP_PER_LEVEL * 0.5 + 10);

@@ -8,7 +8,7 @@
 npm install          # 安装依赖
 npm run dev          # 开发服务器 http://localhost:5188
 npm test             # 全部测试
-npm run sim          # 只跑数值平衡模拟（打印每局等级/宝珠表）
+npm run sim          # 数值平衡报告：4 种玩家 × 多个随机种子 × 30 局，打印百分位
 npm run build        # 类型检查 + 打包到 dist/（纯静态，可直接部署）
 npm run preview      # 本地预览打包结果（service worker 只在打包版本里注册）
 npm run icons        # 用像素模板重新生成 public/icons/ 下的 PWA 图标
@@ -45,4 +45,21 @@ npm run icons        # 用像素模板重新生成 public/icons/ 下的 PWA 图�
 - 角色：团子（默认）、兔兔（2 颗宝珠）、熊熊（4 颗）、狐狐（6 颗），各有加成。
 - 困难模式：集齐 6 颗宝珠后开启。怪物等级 ×`HARD_LEVEL_MULT`，龙宝更强；另有一套困难宝珠（每颗 +10% 全属性），星星糖翻倍。
 - 存档码：标题画面「存档」可导出/导入（`YWLZM1:` + base64 JSON），导入时会清洗数据并兼容旧版存档。
-- 平衡模拟会跑 30 局并在局间买强化、换角色、开困难模式；目前普通模式约 4–9 局集齐，困难模式约 14–20 局。
+
+## 数值平衡
+
+`npm run sim` 让 4 种模拟玩家（高手、普通、休闲、不买装备）各跑 16 个 30 局的战役，打印「第几局拿到第 1 / 3 / 6 颗宝珠、困难 3 / 6 颗」的 p10 / 中位 / p90，以及每局战斗数、白打（赢了却没升级）比例和输的比例。
+可用环境变量试参数：`SEEDS=32`、`EXP_K=24`（经验系数）、`FLOOR=0`（关闭刷怪等级下限）、`SCARE=0`（关闭小怪逃跑）。
+`npm test` 里的 `balance.test.ts` 用固定种子做快速回归检查。
+
+当前目标（中位数）：第 1 局必拿第一颗宝珠；集齐 6 颗约 4–7 局；困难模式约 11–23 局。
+
+防刷怪规则：怪物等级不低于你等级的 10%（不超过区域上限）；已经能去更远区域时，低于你等级 20% 的小怪会直接逃跑、不消耗战斗次数。
+
+## 部署
+
+打包结果 `dist/` 是纯静态文件，任何静态托管都能用。
+
+**GitHub Pages（自动）**：仓库里已有 `.github/workflows/deploy.yml`。在 GitHub 新建仓库并推送 `main`，然后到 Settings → Pages → Source 选 "GitHub Actions"。之后每次推送都会自动测试、打包、发布到 `https://<用户名>.github.io/<仓库名>/`。
+
+**手动**：`npm run build` 后把 `dist/` 文件夹拖到 Netlify Drop（app.netlify.com/drop）或 Cloudflare Pages 的上传页面即可。
