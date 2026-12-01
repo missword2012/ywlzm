@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { heroTex } from '../art/textures';
+import { audio } from '../audio/audio';
 import { ZONES } from '../core/data';
 import { Run } from '../core/run';
 import { GAME_H, GAME_W, state } from '../state';
@@ -26,15 +27,16 @@ export class TitleScene extends Phaser.Scene {
     ZONES.forEach((_, i) => {
       const key = state.meta.pearls[i] ? `pearl_${i}` : 'pearl_empty';
       const a = (i / ZONES.length) * Math.PI * 2;
-      const p = this.add.image(GAME_W / 2 + Math.cos(a) * 250, 1075 + Math.sin(a) * 55, key).setScale(5);
+      const p = this.add.image(GAME_W / 2 + Math.cos(a) * 250, GAME_H - 205 + Math.sin(a) * 55, key).setScale(5);
       this.tweens.add({ targets: p, y: p.y - 18, duration: 1100 + i * 130, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
     });
 
-    const hero = this.add.image(GAME_W / 2 - 80, 1090, heroTex(state.meta.character)).setScale(9);
-    const dragon = this.add.image(GAME_W / 2 + 90, 1080, 'boss_0').setScale(7);
-    this.tweens.add({ targets: hero, y: 1070, duration: 500, yoyo: true, repeat: -1, ease: 'Quad.out' });
-    this.tweens.add({ targets: dragon, y: 1060, angle: 4, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    const hero = this.add.image(GAME_W / 2 - 80, GAME_H - 190, heroTex(state.meta.character)).setScale(9);
+    const dragon = this.add.image(GAME_W / 2 + 90, GAME_H - 200, 'boss_0').setScale(7);
+    this.tweens.add({ targets: hero, y: GAME_H - 210, duration: 500, yoyo: true, repeat: -1, ease: 'Quad.out' });
+    this.tweens.add({ targets: dragon, y: GAME_H - 220, angle: 4, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
 
+    audio.music('title');
     const close = showTitle(state.meta, {
       onStart: () => {
         close();

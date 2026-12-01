@@ -1,3 +1,4 @@
+import { applyAudioSettings, audio, buzz } from '../audio/audio';
 import { ZONES } from '../core/data';
 import { fmt } from '../core/format';
 import { CHARM_SLOTS, describeMods, ITEM_BY_ID, ITEMS, itemPrice, sellPrice, SLOT_LABEL, type Item } from '../core/items';
@@ -41,6 +42,7 @@ function button(text: string, onClick: () => void, cls = 'btn'): HTMLButtonEleme
   b.type = 'button';
   b.addEventListener('click', (e) => {
     e.stopPropagation();
+    audio.sfx('click');
     onClick();
   });
   return b;
@@ -144,6 +146,7 @@ export function showTitle(meta: MetaSave, handlers: TitleHandlers): () => void {
       button('存档', () => openSave(meta, handlers.onReload), 'btn small ghost'),
     );
     el.append(row);
+    el.append(soundToggles(meta));
     el.append(h('div', 'title-info', `最高等级 Lv ${fmt(meta.bestLevel)} · 冒险 ${meta.runs} 次`));
     el.append(h('div', 'hint', '方向键 / WASD 移动，手机上按住屏幕朝那个方向走'));
   };
@@ -177,6 +180,7 @@ export function openUpgrades(meta: MetaSave, onClose: () => void): void {
         const b = button(maxed ? '已满' : `★ ${fmt(cost)}`, () => {
           buyUpgrade(meta, u.id);
           saveMeta(meta);
+          audio.sfx('levelup');
           render();
         }, 'btn tiny');
         b.disabled = maxed || meta.candy < cost;
@@ -431,6 +435,11 @@ export function openBattleResult(summary: BattleSummary, enemyName: string, onCo
       panel.append(box);
     }
     panel.append(button('继续', () => (close(), onContinue()), 'btn big'));
+    if (summary.newPearl !== null) {
+      audio.sfx('pearl');
+      buzz([40, 60, 40]);
+    } else if (summary.levelAfter > summary.levelBefore) audio.sfx('levelup');
+    if (summary.drop) setTimeout(() => audio.sfx('coin'), 250);
   });
 }
 
@@ -450,6 +459,7 @@ export function openMenu(onResume: () => void, onGiveUp: () => void): void {
   openModal((panel, close) => {
     panel.append(h('div', 'panel-title', '菜单'));
     panel.append(pearlRow(state.meta, null, state.run?.hard ?? false));
+    panel.append(soundToggles(state.meta));
     panel.append(button('继续冒险', () => (close(), onResume()), 'btn big'));
     panel.append(button('结束本局', () => (close(), onGiveUp()), 'btn ghost'));
   });
@@ -536,7 +546,7 @@ export function openGear(run: Run, onClose: () => void): void {
         for (const it of [...items].reverse()) {
           const owned = run.bag.has(it.id);
           const price = itemPrice(it);
-          const buy = button(owned ? '已拥有' : `● ${fmt(price)}`, () => (run.buy(it.id), render()), 'btn tiny');
+          const buy = button(owned ? '已拥有' : `● ${fmt(price)}`, () => (run.buy(it.id), audio.sfx('coin'), render()), 'btn tiny');
           buy.disabled = !run.canBuy(it.id);
           list.append(itemRow(run, it, [buy]));
         }
@@ -560,4 +570,24 @@ export function openGear(run: Run, onClose: () => void): void {
     }
     render();
   }, 'wide');
+}
+
+// ---------- sound toggles ----------
+
+function soundToggles(meta: MetaSave): HTMLElement {
+  const row = h('div', 'row sound-row');
+  const render = () => {
+    row.replaceChildren(
+      button(meta.settings.sfx ? '🔊 音效 开' : '🔇 音效 关', () => toggle('sfx'), `btn tiny ${meta.settings.sfx ? '' : 'ghost'}`),
+      button(meta.settings.music ? '🎵 音乐 开' : '🎵 音乐 关', () => toggle('music'), `btn tiny ${meta.settings.music ? '' : 'ghost'}`),
+    );
+  };
+  const toggle = (k: 'sfx' | 'music') => {
+    meta.settings[k] = !meta.settings[k];
+    applyAudioSettings(meta.settings.sfx, meta.settings.music);
+    saveMeta(meta);
+    render();
+  };
+  render();
+  return row;
 }

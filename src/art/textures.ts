@@ -77,6 +77,13 @@ function drawTile(ctx: CanvasRenderingContext2D, ox: number, oy: number, kind: K
         px(wx, wy, p.waterL), px(wx + 1, wy - 1, p.waterL), px(wx + 2, wy, p.waterL);
       }
       break;
+    case Kind.WaterAlt:
+      ctx.fillStyle = p.water;
+      ctx.fillRect(ox, oy, TILE, TILE);
+      for (const [wx, wy] of [[5, 6], [11, 12], [0, 13], [13, 2]]) {
+        px(wx, wy, p.waterL), px(wx + 1, wy - 1, p.waterL), px(wx + 2, wy, p.waterL);
+      }
+      break;
     case Kind.Bridge:
       ctx.fillStyle = p.water;
       ctx.fillRect(ox, oy, TILE, TILE);
@@ -141,6 +148,7 @@ export function makeAllTextures(scene: Phaser.Scene): void {
     });
   }
   spriteTexture(scene, 'pearl_empty', PEARL, { o: '#c7a9b8', p: '#f3e6ee', w: '#ffffff', d: '#e6d3dd' });
+  makeParticles(scene);
   canvasTexture(scene, 'spark', 3, 3, (ctx) => {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(1, 0, 1, 3);
@@ -149,6 +157,17 @@ export function makeAllTextures(scene: Phaser.Scene): void {
 }
 
 export const itemTex = (id: string): string => `item_${id}`;
+
+/** Tiny white particle shapes; colour comes from tint. */
+function makeParticles(scene: Phaser.Scene): void {
+  const shapes: Record<string, string[]> = {
+    petal: ['.xx.', 'xxxx', '.xx.'],
+    dot: ['xx', 'xx'],
+    flake: ['.x.', 'xxx', '.x.'],
+    bubble: ['.xx.', 'x..x', 'x..x', '.xx.'],
+  };
+  for (const [key, grid] of Object.entries(shapes)) spriteTexture(scene, `p_${key}`, grid, { x: '#ffffff' });
+}
 
 /** Lighten (amt > 0) or darken (amt < 0) a #rrggbb colour. */
 export function shade(hex: string, amt: number): string {

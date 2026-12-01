@@ -20,6 +20,7 @@ export interface MetaSave {
   upgrades: Record<UpgradeId, number>;
   character: CharacterId;
   hard: boolean;
+  settings: { sfx: boolean; music: boolean };
 }
 
 const KEY = 'yuanwo-longzhu-meng/meta';
@@ -35,6 +36,7 @@ export const freshMeta = (): MetaSave => ({
   upgrades: { battles: 0, power: 0, exp: 0, gold: 0, dragon: 0 },
   character: 'dango',
   hard: false,
+  settings: { sfx: true, music: true },
 });
 
 export const pearlCount = (m: MetaSave): number => m.pearls.filter(Boolean).length;
@@ -61,6 +63,10 @@ export function normalizeMeta(raw: unknown): MetaSave {
     upgrades: Object.fromEntries(UPGRADE_IDS.map((id) => [id, Math.floor(num(up[id], 0))])) as MetaSave['upgrades'],
     character: CHARACTER_IDS.includes(m.character as CharacterId) ? (m.character as CharacterId) : 'dango',
     hard: m.hard === true,
+    settings: {
+      sfx: (m.settings as Record<string, unknown> | undefined)?.sfx !== false,
+      music: (m.settings as Record<string, unknown> | undefined)?.music !== false,
+    },
   };
 }
 

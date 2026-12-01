@@ -10,7 +10,16 @@ npm run dev          # 开发服务器 http://localhost:5188
 npm test             # 全部测试
 npm run sim          # 只跑数值平衡模拟（打印每局等级/宝珠表）
 npm run build        # 类型检查 + 打包到 dist/（纯静态，可直接部署）
+npm run preview      # 本地预览打包结果（service worker 只在打包版本里注册）
+npm run icons        # 用像素模板重新生成 public/icons/ 下的 PWA 图标
 ```
+
+## 声音、画面与手机
+
+- 音效和背景音乐全部用 Web Audio 实时合成（`src/audio/`），没有音频文件。曲谱在 `tracks.ts`，每个区域换一个调；标题画面和游戏菜单里可分别开关音效/音乐。浏览器要求先点一下才能出声，切到后台会自动暂停。
+- 地图上每个区域有自己的天气粒子（`src/art/ambient.ts`），水面会动；战斗角色会呼吸；升级时有闪光。
+- 手机：高屏手机画布会自动加高（最高约 9:19.5）铺满全屏，HUD 避开刘海和底部横条；禁止下拉刷新、双击缩放和长按菜单；暴击、胜利、拿宝珠会震动（安卓）。
+- PWA：`public/manifest.webmanifest` + `public/sw.js`。可「添加到主屏幕」，第二次打开后可离线玩（页面走网络优先，其余资源缓存优先）。改了 `sw.js` 的缓存策略时记得把 `CACHE` 版本号加一。
 
 ## 结构
 

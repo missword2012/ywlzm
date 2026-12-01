@@ -1,13 +1,16 @@
 import Phaser from 'phaser';
+import { Ambient } from '../art/ambient';
 import { heroTex } from '../art/textures';
+import { audio } from '../audio/audio';
+import { ZONE_TRANSPOSE } from '../audio/tracks';
 import { ZONES } from '../core/data';
 import { zoneRange, type Encounter } from '../core/encounter';
 import { fmt } from '../core/format';
 import { mulberry32, randomSeed, type Rng } from '../core/rng';
 import { Run, type BattleSummary } from '../core/run';
 import { saveMeta } from '../core/save';
-import { buildWorld, COLS, isBlocked, isRiverRow, ROWS, TILE, zoneOfRow, type World } from '../core/world';
-import { requireRun, state } from '../state';
+import { buildWorld, COLS, isBlocked, isRiverRow, Kind, KINDS, ROWS, TILE, TOWN_PALETTE, zoneOfRow, type World } from '../core/world';
+import { FONT, requireRun, state } from '../state';
 import { Hud, isModalOpen, openAlloc, openConfirm, openGear, openMenu, openRunEnd } from '../ui/ui';
 
 const ZOOM = 4;
@@ -34,6 +37,8 @@ export class MapScene extends Phaser.Scene {
   private gaugeNeed = 1;
   private busy = false;
   private walkTime = 0;
+  private musicZone = -1;
+  private ambient!: Ambient;
 
   constructor() {
     super('Map');
@@ -45,7 +50,15 @@ export class MapScene extends Phaser.Scene {
     this.world = buildWorld();
 
     const map = this.make.tilemap({ data: this.world.data, tileWidth: TILE, tileHeight: TILE });
-    map.createLayer(0, map.addTilesetImage('tiles')!, 0, 0);
+    const layer = map.createLayer(0, map.addTilesetImage('tiles')!, 0, 0)!;
+    // animate water by flipping between the two water frames of every palette
+    this.time.addEvent({
+      delay: 650,
+      loop: true,
+      callback: () => {
+        for (let p = 0; p <= TOWN_PALETTE; p++) layer.swapByIndex(p * KINDS + Kind.Water, p * KINDS + Kind.WaterAlt);
+      },
+    });
 
     const { house } = this.world;
     this.add.image(house.col * TILE, house.row * TILE, 'house').setOrigin(0, 0).setDepth(house.row * TILE + 40);
@@ -80,11 +93,22 @@ export class MapScene extends Phaser.Scene {
       () => this.openGearPanel(),
       () => openMenu(() => {}, () => this.endRun()),
     );
-    this.events.once('shutdown', () => this.hud.destroy());
+    this.ambient = new Ambient(this);
+    this.events.once('shutdown', () => (this.hud.destroy(), this.ambient.destroy()));
     this.refreshHud();
+    this.playZoneMusic(true);
+  }
+
+  /** Map music follows the zone the hero is in (town uses the first zone's key). */
+  private playZoneMusic(force = false): void {
+    const zone = Math.max(0, zoneOfRow(Math.floor(this.hero.y / TILE)));
+    if (!force && zone === this.musicZone) return;
+    this.musicZone = zone;
+    audio.music('map', ZONE_TRANSPOSE[zone] ?? 0);
   }
 
   update(_time: number, delta: number): void {
+    this.ambient.update(zoneOfRow(Math.floor(this.hero.y / TILE)));
     if (this.busy || isModalOpen()) return;
     const dir = this.inputDir();
     if (dir.lengthSq() === 0) {
@@ -103,6 +127,7 @@ export class MapScene extends Phaser.Scene {
 
     const row = Math.floor(this.hero.y / TILE);
     const zone = zoneOfRow(row);
+    this.playZoneMusic();
     if (moved > 0 && zone >= 0 && !isRiverRow(row)) {
       this.gauge += (moved / ENCOUNTER_DIST) * Math.max(0.2, 1 + requireRun().mods().encounterPct);
       if (this.gauge >= this.gaugeNeed) {
@@ -185,6 +210,7 @@ export class MapScene extends Phaser.Scene {
     this.busy = true;
     this.hero.setAngle(0);
     this.hud.setVisible(false);
+    audio.sfx(enc.isBoss ? 'boss' : 'encounter');
     this.cameras.main.flash(180, 255, 255, 255);
     this.time.delayedCall(180, () => {
       this.scene.launch('Battle', { enc, onDone: (s: BattleSummary) => this.afterBattle(s) });
@@ -195,6 +221,7 @@ export class MapScene extends Phaser.Scene {
   private afterBattle(summary: BattleSummary): void {
     const run = requireRun();
     this.hud.setVisible(true);
+    this.playZoneMusic(true);
     if (summary.bossCleared !== null) {
       const b = this.bosses.find((x) => x.zone === summary.bossCleared);
       if (b) {
@@ -203,6 +230,7 @@ export class MapScene extends Phaser.Scene {
       }
     }
     if (summary.newPearl !== null) saveMeta(state.meta);
+    if (summary.levelAfter > summary.levelBefore) this.levelUpBurst(summary.levelAfter - summary.levelBefore);
     this.refreshHud();
 
     const next = () => {
@@ -216,6 +244,27 @@ export class MapScene extends Phaser.Scene {
     } else if (run.sp > 0) {
       openAlloc(run, state.meta, next);
     } else next();
+  }
+
+  /** Sparkles and a floating "+N 级" over the hero after levelling up. */
+  private levelUpBurst(gained: number): void {
+    const { x, y } = this.hero;
+    const burst = this.add
+      .particles(0, 0, 'spark', {
+        speed: { min: 20, max: 60 },
+        lifespan: 600,
+        scale: { start: 1, end: 0 },
+        tint: [0xffd36e, 0xff8fb8, 0x8fd3ff],
+        emitting: false,
+      })
+      .setDepth(100001);
+    burst.explode(18, x, y - 8);
+    this.time.delayedCall(800, () => burst.destroy());
+    const t = this.add
+      .text(x, y - 18, `+${fmt(gained)} 级`, { fontFamily: FONT, fontSize: '7px', color: '#ff5d8f', stroke: '#ffffff', strokeThickness: 2, resolution: 6 })
+      .setOrigin(0.5)
+      .setDepth(100002);
+    this.tweens.add({ targets: t, y: y - 34, alpha: 0, duration: 1100, ease: 'Quad.out', onComplete: () => t.destroy() });
   }
 
   private openAllocation(): void {

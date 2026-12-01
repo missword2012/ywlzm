@@ -1,13 +1,14 @@
 import Phaser from 'phaser';
 import type { HitEvent } from '../core/battle';
 import { heroTex } from '../art/textures';
+import { audio, buzz } from '../audio/audio';
 import { ZONES } from '../core/data';
 import type { Encounter } from '../core/encounter';
 import { CHARACTER_BY_ID } from '../core/meta';
 import { fmt } from '../core/format';
 import { mulberry32, randomSeed } from '../core/rng';
 import type { BattleSummary } from '../core/run';
-import { FONT, GAME_H, GAME_W, requireRun } from '../state';
+import { EXTRA_H, FONT, GAME_H, GAME_W, requireRun } from '../state';
 import { openBattleResult } from '../ui/ui';
 
 interface BattleData {
@@ -49,9 +50,11 @@ export class BattleScene extends Phaser.Scene {
     const run = requireRun();
     const heroMax = run.heroStats().maxHp;
 
+    // the layout is designed for 9:16; on taller screens shift it down to stay centred
+    this.cameras.main.setScroll(0, -EXTRA_H / 2);
     const g = this.add.graphics();
     const [top, bottom] = zone.sky.map(toInt);
-    g.fillGradientStyle(top, top, bottom, bottom, 1).fillRect(0, 0, GAME_W, GAME_H);
+    g.fillGradientStyle(top, top, bottom, bottom, 1).fillRect(0, -EXTRA_H / 2, GAME_W, GAME_H);
     g.fillStyle(toInt(zone.tiles.g1)).fillRect(0, GROUND_Y - 40, GAME_W, GAME_H);
     g.fillStyle(toInt(zone.tiles.g2)).fillEllipse(GAME_W / 2, GROUND_Y - 40, GAME_W * 1.3, 90);
     g.fillStyle(0x5a3344, 0.15).fillEllipse(HERO_X, GROUND_Y + 6, 140, 30).fillEllipse(ENEMY_X, GROUND_Y + 6, enc.isBoss ? 220 : 160, 34);
@@ -73,12 +76,16 @@ export class BattleScene extends Phaser.Scene {
     enemy.setAlpha(0).setX(ENEMY_X + 80);
     this.tweens.add({ targets: hero, alpha: 1, x: HERO_X, duration: 220, ease: 'Back.out' });
     this.tweens.add({ targets: enemy, alpha: 1, x: ENEMY_X, duration: 220, ease: 'Back.out' });
+    // idle breathing (scale only, so it doesn't fight the x/y hit tweens)
+    this.tweens.add({ targets: hero, scaleY: 11 * 0.95, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    this.tweens.add({ targets: enemy, scaleY: enemy.scaleY * 0.93, duration: 560, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
 
     label(HERO_X, 330, `${CHARACTER_BY_ID[run.character].name} Lv ${fmt(run.level)}`, 30);
     label(ENEMY_X, 330, `${enc.name} Lv ${fmt(enc.level)}`, 30);
     const heroBar = this.bar(HERO_X, 380, heroMax, 0x7fe3a0);
     const enemyBar = this.bar(ENEMY_X, 380, enc.stats.maxHp, 0xff7a9a);
 
+    audio.music(enc.isBoss ? 'boss' : 'battle');
     const { result, summary } = run.fight(enc, mulberry32(randomSeed()));
     const events = result.events;
     const step = Phaser.Math.Clamp(REPLAY_MS / Math.max(1, events.length), 45, 260);
@@ -90,6 +97,9 @@ export class BattleScene extends Phaser.Scene {
       this.events.emit('battle-finished');
       const last = events[events.length - 1];
       if (last) this.setBar(heroBar, last.heroHp), this.setBar(enemyBar, last.enemyHp);
+      audio.music(null);
+      audio.sfx(result.win ? 'win' : 'lose');
+      buzz(result.win ? 30 : [20, 40, 20]);
       const loser = result.win ? enemy : hero;
       const winner = result.win ? hero : enemy;
       this.tweens.add({ targets: loser, alpha: 0.25, angle: result.win ? 90 : -90, y: GROUND_Y + 10, duration: 350 });
@@ -111,7 +121,7 @@ export class BattleScene extends Phaser.Scene {
     });
     this.time.delayedCall(350 + events.length * step + 200, finish);
 
-    const skipHint = label(GAME_W / 2, GAME_H - 120, '点一下跳过', 28, '#a77588');
+    const skipHint = label(GAME_W / 2, GAME_H - EXTRA_H / 2 - 120, '点一下跳过', 28, '#a77588');
     this.input.once('pointerdown', finish);
     this.events.once('battle-finished', () => skipHint.destroy());
   }
@@ -162,10 +172,16 @@ export class BattleScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     this.tweens.add({ targets: txt, y: txt.y - 90, alpha: 0, duration: 700, ease: 'Quad.out', onComplete: () => txt.destroy() });
-    if (ev.crit) this.cameras.main.shake(90, 0.006);
+    if (ev.crit) {
+      this.cameras.main.shake(90, 0.006);
+      buzz(15);
+    }
+    audio.sfx(ev.crit ? 'crit' : ev.by === 'hero' ? 'hit' : 'hurt');
+    if (ev.heal >= 1 && step >= 120) audio.sfx('heal');
     if (ev.heal >= 1) this.floatText(attacker.x, GROUND_Y - 300, `+${fmt(ev.heal)}`, '#2fbf71', 36);
     if (ev.revived) {
       this.floatText(target.x, GROUND_Y - 340, '复活！', '#ffb000', 56);
+      audio.sfx('revive');
       this.cameras.main.flash(200, 255, 250, 220);
     }
   }

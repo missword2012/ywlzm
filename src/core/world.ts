@@ -23,12 +23,14 @@ export enum Kind {
   Path,
   /** Invisible blocker (rendered as grass), used under the town house. */
   Block,
+  /** Second water frame; the map swaps Water <-> WaterAlt to animate waves. Never placed by generation. */
+  WaterAlt,
 }
-export const KINDS = 9;
+export const KINDS = 10;
 /** Palette row used for town tiles in the tileset (zones use rows 0..ZONES-1). */
 export const TOWN_PALETTE = ZONES.length;
 
-const BLOCKING = new Set([Kind.Tree, Kind.Rock, Kind.Water, Kind.Block]);
+const BLOCKING = new Set([Kind.Tree, Kind.Rock, Kind.Water, Kind.WaterAlt, Kind.Block]);
 
 export interface Cell {
   kind: Kind;

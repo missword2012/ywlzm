@@ -20,15 +20,21 @@ html, body {
   font-family: var(--font);
   color: var(--ink);
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   user-select: none;
+  /* no pull-to-refresh, rubber-band scrolling or double-tap zoom while playing */
+  overscroll-behavior: none;
+  touch-action: none;
 }
 
 body { display: flex; align-items: center; justify-content: center; }
 
 #app {
   position: relative;
-  width: min(100vw, calc(100dvh * 9 / 16));
-  height: calc(min(100vw, calc(100dvh * 9 / 16)) * 16 / 9);
+  --ratio: var(--game-ratio, 1.7778);
+  width: min(100vw, calc(100dvh / var(--ratio)));
+  height: calc(min(100vw, calc(100dvh / var(--ratio))) * var(--ratio));
   container-type: size;
   overflow: hidden;
   border-radius: 2cqw;
@@ -66,7 +72,7 @@ img.icon, img.pearl { image-rendering: pixelated; }
 /* ---------- title ---------- */
 .title-screen {
   position: absolute;
-  inset: 0;
+  inset: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -99,7 +105,16 @@ img.icon, img.pearl { image-rendering: pixelated; }
 @keyframes pop { 40% { transform: scale(1.35) rotate(8deg); } }
 
 /* ---------- HUD ---------- */
-.hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 2.4cqw; }
+.hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  /* keep the HUD clear of notches and the home indicator when the game fills the screen */
+  padding: calc(2.4cqw + env(safe-area-inset-top)) calc(2.4cqw + env(safe-area-inset-right))
+    calc(2.4cqw + env(safe-area-inset-bottom)) calc(2.4cqw + env(safe-area-inset-left));
+}
 .hud-top, .hud-bottom { display: flex; align-items: center; gap: 2cqw; }
 .hud-top { justify-content: space-between; align-items: flex-start; }
 .hud-left, .hud-right { display: flex; flex-direction: column; gap: 1cqw; }
@@ -202,3 +217,12 @@ img.icon, img.pearl { image-rendering: pixelated; }
 .candy-get { color: #b86a00; background: #fff4c7; border-radius: 99cqw; padding: 0.6cqw 3cqw; }
 .item-mods.next { color: #2fa36b; }
 .save-code { width: 100%; height: 16cqw; font: 3cqw ui-monospace, Menlo, monospace; color: var(--ink); border: 0.5cqw solid var(--pink); border-radius: 3cqw; padding: 1.4cqw; resize: none; word-break: break-all; user-select: text; }
+
+/* panels scroll inside themselves on short screens */
+.panel, .item-list { touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.save-code { touch-action: auto; }
+
+/* on a phone the game fills the screen edge to edge */
+@media (max-aspect-ratio: 10/16), (pointer: coarse) {
+  #app { border-radius: 0; box-shadow: none; }
+}
