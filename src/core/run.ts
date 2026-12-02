@@ -1,10 +1,25 @@
 import { simulateBattle, type BattleResult } from './battle';
 import { ZONES } from './data';
-import { makeBossEncounter, makeEncounter, type Encounter } from './encounter';
-import { CHARM_SLOTS, ITEM_BY_ID, ITEMS, itemPrice, sellPrice, sumMods, type Item, type Mods } from './items';
+import { dropTable, luckFactor, rollDrop } from './drops';
+import { makeBossEncounter, makeEncounter, ZONE_SUBS, type Encounter } from './encounter';
+import {
+  charmSlotCost,
+  enhanceCost,
+  ITEM_BY_ID,
+  itemMods,
+  itemPrice,
+  ITEMS,
+  MAX_CHARM_SLOTS,
+  GOLD_PLUS_CAP,
+  MAX_PLUS,
+  salvageGold,
+  sumMods,
+  type Item,
+  type Mods,
+} from './items';
 import type { Rng } from './rng';
-import { candyReward, CHARACTER_BY_ID, characterMods, hardBlessing, isCharacterUnlocked, isHardUnlocked, upgradeEffects } from './meta';
-import { pearlCount, type CharacterId, type MetaSave } from './save';
+import { candyReward, CHARACTER_BY_ID, HARD_LEVEL_MULT, characterMods, hardBlessing, isCharacterUnlocked, isHardUnlocked, upgradeEffects } from './meta';
+import { pearlCount, type CharacterId, type Equipped, type MetaSave } from './save';
 import {
   emptyAlloc,
   PEARL_BLESSING,
@@ -25,10 +40,10 @@ export const WIN_COST = 1;
 export const LOSS_COST = 3;
 /** Beating a boss refunds its own cost and grants this many extra battles. */
 export const BOSS_BONUS = 2;
-const BASE_DROP = 0.04;
 /** See Run.encounterOrScare. */
 export const SCARE_RATIO = 0.2;
-const BOSS_DROP = 0.3;
+/** Hard-mode drops raise a kept item by this many + levels (normal: 1). */
+export const HARD_DROP_PLUS = 2;
 
 export interface BattleSummary {
   win: boolean;
@@ -43,19 +58,15 @@ export interface BattleSummary {
   bossCleared: number | null;
   /** Item id the monster dropped. */
   drop: string | null;
+  /** The dropped item's +N after the drop (0 = new item); null when it was already maxed and became gold. */
+  dropPlus: number | null;
 }
 
-export interface Equipped {
-  weapon: string | null;
-  armor: string | null;
-  charms: (string | null)[];
-}
+export type { Equipped };
 
-/** Chance that a beaten (non-boss) monster drops gear. Luck raises it. */
-export const dropChance = (luk: number, level: number, mult = 1): number =>
-  (BASE_DROP + (0.2 * luk) / (luk + level * SP_PER_LEVEL * 0.5 + 10)) * mult;
-
-/** One adventure. Gold, gear, levels and stat points reset each run; pearls (in MetaSave) persist. */
+/**
+ * One adventure. Gold, levels and stat points reset each run; pearls and gear (in MetaSave) persist.
+ */
 export class Run {
   level = 1;
   exp = 0;
@@ -69,9 +80,6 @@ export class Run {
   candyEarned = 0;
   bossesBeaten = new Set<number>();
   newPearls: number[] = [];
-  /** Owned item ids (each item at most once). */
-  bag = new Set<string>();
-  equipped: Equipped = { weapon: null, armor: null, charms: Array(CHARM_SLOTS).fill(null) };
 
   /** Starts a run with the character and mode chosen in the meta save (falling back if not unlocked). */
   constructor(public readonly meta: MetaSave) {
@@ -86,14 +94,34 @@ export class Run {
     return this.battles <= 0;
   }
 
+  /** Worn gear, stored in the save so it carries over. */
+  get equipped(): Equipped {
+    return this.meta.loadout;
+  }
+
+  /** Owned gear (kept across runs). */
+  get bag(): Set<string> {
+    return new Set(Object.keys(this.meta.gear));
+  }
+
+  owns(id: string): boolean {
+    return id in this.meta.gear;
+  }
+
+  /** +N level of an owned item (0 if not owned). */
+  plus(id: string): number {
+    return this.meta.gear[id] ?? 0;
+  }
+
   equippedItems(): Item[] {
     const ids = [this.equipped.weapon, this.equipped.armor, ...this.equipped.charms];
     return ids.filter((id): id is string => id !== null).map((id) => ITEM_BY_ID[id]);
   }
 
-  /** Equipment plus character bonuses. */
+  /** Equipment (at its +N) plus character bonuses. */
   mods(): Mods {
-    return sumMods([...this.equippedItems(), { mods: characterMods(this.character) }]);
+    const gear = this.equippedItems().map((it) => ({ mods: itemMods(it, this.plus(it.id)) }));
+    return sumMods([...gear, { mods: characterMods(this.character) }]);
   }
 
   /** Extra fraction on all stats from pearls (both modes) and the power upgrade. */
@@ -110,8 +138,9 @@ export class Run {
     return this.hard ? this.meta.hardPearls : this.meta.pearls;
   }
 
-  encounter(zone: number, rng: Rng): Encounter {
-    return makeEncounter(zone, rng, this.level, this.hard);
+  /** A monster from a zone; `sub` picks one of its blocks (-1 = anywhere in the zone). */
+  encounter(zone: number, rng: Rng, sub = -1): Encounter {
+    return makeEncounter(zone, rng, this.level, this.hard, sub);
   }
 
   /** Monsters below this fraction of the hero's level run away instead of costing a battle. */
@@ -121,9 +150,10 @@ export class Run {
    * A random encounter, or null when the monster is too weak to bother and flees.
    * Only happens while a further zone is open, so there is always something worth fighting.
    */
-  encounterOrScare(zone: number, rng: Rng): Encounter | null {
-    const enc = this.encounter(zone, rng);
-    const canGoFurther = zone < this.unlockedZone;
+  encounterOrScare(zone: number, rng: Rng, sub = -1): Encounter | null {
+    const enc = this.encounter(zone, rng, sub);
+    // somewhere tougher is open: a later zone, or a higher block of this one
+    const canGoFurther = zone < this.unlockedZone || (sub >= 0 && sub < ZONE_SUBS - 1);
     return canGoFurther && enc.level < this.level * Run.scareRatio ? null : enc;
   }
 
@@ -153,9 +183,18 @@ export class Run {
 
   // ---------- gear ----------
 
-  /** Items the shop sells right now: tier 0 plus tiers of dragons beaten this run. */
+  /** Items the shop sells right now: tier 0 plus tiers of dragons beaten this run. Drop-only gear is never sold. */
   shopItems(): Item[] {
-    return ITEMS.filter((it) => it.tier === 0 || this.bossesBeaten.has(it.tier - 1));
+    return ITEMS.filter((it) => it.shop && (it.tier === 0 || this.bossesBeaten.has(it.tier - 1)));
+  }
+
+  /** 0..1 luck measure that drives drop chances. */
+  luckFactor(): number {
+    return luckFactor(this.alloc.luk, this.level);
+  }
+
+  get dropMult(): number {
+    return CHARACTER_BY_ID[this.character].dropMult;
   }
 
   isEquipped(id: string): boolean {
@@ -163,28 +202,60 @@ export class Run {
     return e.weapon === id || e.armor === id || e.charms.includes(id);
   }
 
-  canBuy(id: string): boolean {
-    const it = ITEM_BY_ID[id];
-    return !this.bag.has(id) && this.gold >= itemPrice(it) && this.shopItems().includes(it);
+  /** Hard-mode monsters pay about HARD_LEVEL_MULT times the gold, so the shop charges that much more. */
+  get priceMult(): number {
+    return this.hard ? HARD_LEVEL_MULT : 1;
   }
 
-  /** Buys and auto-equips into an empty slot. */
+  price(id: string): number {
+    return itemPrice(ITEM_BY_ID[id]) * this.priceMult;
+  }
+
+  canBuy(id: string): boolean {
+    const it = ITEM_BY_ID[id];
+    return !this.owns(id) && this.gold >= this.price(id) && this.shopItems().includes(it);
+  }
+
+  /** Buys (forever) and auto-equips into an empty slot. */
   buy(id: string): void {
     if (!this.canBuy(id)) throw new Error(`cannot buy ${id}`);
-    this.gold -= itemPrice(ITEM_BY_ID[id]);
+    this.gold -= this.price(id);
     this.gain(id);
   }
 
-  sell(id: string): void {
-    if (!this.bag.has(id)) throw new Error(`not owned: ${id}`);
-    this.unequip(id);
-    this.bag.delete(id);
-    this.gold += sellPrice(ITEM_BY_ID[id]);
+  /** Gold for the next +1 of an owned item; null at the gold cap (higher levels only come from drops) or max. */
+  enhancePrice(id: string): number | null {
+    const p = this.plus(id);
+    return this.owns(id) && p < GOLD_PLUS_CAP ? enhanceCost(ITEM_BY_ID[id], p) * this.priceMult : null;
+  }
+
+  canEnhance(id: string): boolean {
+    const cost = this.enhancePrice(id);
+    return cost !== null && this.gold >= cost;
+  }
+
+  enhance(id: string): void {
+    if (!this.canEnhance(id)) throw new Error(`cannot enhance ${id}`);
+    this.gold -= this.enhancePrice(id)!;
+    this.meta.gear[id] += 1;
+  }
+
+  /** Gold for the next charm slot, or null when all are open. */
+  slotPrice(): number | null {
+    return this.meta.charmSlots < MAX_CHARM_SLOTS ? charmSlotCost(this.meta.charmSlots) : null;
+  }
+
+  unlockSlot(): void {
+    const cost = this.slotPrice();
+    if (cost === null || this.gold < cost) throw new Error('cannot unlock slot');
+    this.gold -= cost;
+    this.meta.charmSlots += 1;
+    this.equipped.charms.push(null);
   }
 
   /** Equips an owned item. A charm goes into the first free charm slot, or replaces the first one. */
   equip(id: string): void {
-    if (!this.bag.has(id)) throw new Error(`not owned: ${id}`);
+    if (!this.owns(id)) throw new Error(`not owned: ${id}`);
     if (this.isEquipped(id)) return;
     const it = ITEM_BY_ID[id];
     if (it.slot === 'weapon') this.equipped.weapon = id;
@@ -202,20 +273,27 @@ export class Run {
     e.charms = e.charms.map((c) => (c === id ? null : c));
   }
 
-  private gain(id: string): void {
-    this.bag.add(id);
+  /** Adds an item, or raises it by `step` if already owned. Returns the new +N, or null if it was maxed (then pays gold). */
+  private gain(id: string, step = 1): number | null {
     const it = ITEM_BY_ID[id];
+    if (this.owns(id)) {
+      if (this.meta.gear[id] >= MAX_PLUS) {
+        this.gold += salvageGold(it) * this.priceMult;
+        return null;
+      }
+      this.meta.gear[id] = Math.min(MAX_PLUS, this.meta.gear[id] + step);
+      return this.meta.gear[id];
+    }
+    this.meta.gear[id] = 0;
     const slotFree =
       it.slot === 'weapon' ? !this.equipped.weapon : it.slot === 'armor' ? !this.equipped.armor : this.equipped.charms.includes(null);
     if (slotFree) this.equip(id);
+    return 0;
   }
 
+  /** The monster's own drop table, with luck and the character's bonus; owned items level up (继承). */
   private rollDrop(enc: Encounter, rng: Rng): string | null {
-    const pool = ITEMS.filter((it) => it.tier === enc.zone && !this.bag.has(it.id));
-    if (!pool.length) return null;
-    const chance = enc.isBoss ? BOSS_DROP : dropChance(this.alloc.luk, this.level, CHARACTER_BY_ID[this.character].dropMult);
-    if (rng() >= chance) return null;
-    return pool[Math.floor(rng() * pool.length)].id;
+    return rollDrop(dropTable(enc.zone, enc.species), this.luckFactor(), this.dropMult, rng);
   }
 
   // ---------- battle ----------
@@ -233,6 +311,7 @@ export class Run {
       newPearl: null,
       bossCleared: null,
       drop: null,
+      dropPlus: null,
     };
     const zone = ZONES[enc.zone];
     const mods = this.mods();
@@ -254,7 +333,7 @@ export class Run {
       summary.battlesDelta = -WIN_COST;
 
       summary.drop = this.rollDrop(enc, rng);
-      if (summary.drop) this.gain(summary.drop);
+      if (summary.drop) summary.dropPlus = this.gain(summary.drop, this.hard ? HARD_DROP_PLUS : 1);
 
       if (enc.isBoss) {
         this.bossesBeaten.add(enc.zone);

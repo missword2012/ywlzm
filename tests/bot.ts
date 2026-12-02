@@ -1,8 +1,9 @@
 // Simulated players for balance testing. They use only core logic (no Phaser).
 
 import { simulateBattle } from '../src/core/battle';
+import { ZONE_SUBS } from '../src/core/encounter';
 import type { Encounter } from '../src/core/encounter';
-import { ITEM_BY_ID, type Item } from '../src/core/items';
+import { ITEM_BY_ID, itemMods, type Item } from '../src/core/items';
 import { buyUpgrade, CHARACTERS, isCharacterUnlocked, isHardUnlocked, UPGRADES, upgradeCost } from '../src/core/meta';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { Run } from '../src/core/run';
@@ -15,7 +16,7 @@ export interface Profile {
   name: string;
   preset: Preset;
   gear: boolean;
-  /** Smart players farm the highest zone they can usually win in; casual ones stay at the frontier. */
+  /** Smart players farm the toughest block they can usually win in; casual ones wander the frontier zone. */
   smartZones: boolean;
   /** Estimated win rate needed before challenging a dragon. */
   bossConfidence: number;
@@ -25,40 +26,52 @@ export const PROFILES: Record<string, Profile> = {
   pro: { name: '高手 进攻+装备', preset: 'attack', gear: true, smartZones: true, bossConfidence: 0.7 },
   normal: { name: '普通 稳健+装备', preset: 'balanced', gear: true, smartZones: true, bossConfidence: 0.7 },
   casual: { name: '休闲 稳健·不挑区域', preset: 'balanced', gear: true, smartZones: false, bossConfidence: 0.5 },
+  treasure: { name: '寻宝 幸运加点+装备', preset: 'treasure', gear: true, smartZones: true, bossConfidence: 0.7 },
   nogear: { name: '不买装备 进攻', preset: 'attack', gear: false, smartZones: true, bossConfidence: 0.7 },
 };
 
 /** Rough worth of an item to the bot. IGNORE=lifesteal,expPct makes it ignore those mods. */
 const IGNORE = (process.env.IGNORE ?? '').split(',');
-const score = (it: Item): number => {
-  const m = Object.fromEntries(Object.entries(it.mods).filter(([k]) => !IGNORE.includes(k))) as Item['mods'];
+const score = (run: Run, it: Item, plus = run.plus(it.id)): number => {
+  const all = itemMods(it, plus);
+  const m = Object.fromEntries(Object.entries(all).filter(([k]) => !IGNORE.includes(k))) as Item['mods'];
+  // Flat stats are judged against the hero's current stats, so they fade as levels inflate.
+  const hero = run.heroStats();
   return (m.atkPct ?? 0) * 2 + (m.hpPct ?? 0) + (m.defPct ?? 0) + (m.crit ?? 0) * 6 + (m.combo ?? 0) * 6 +
-    (m.lifesteal ?? 0) * 25 + (m.revive ?? 0) * 6 + (m.expPct ?? 0) * 4 + (m.goldPct ?? 0) * 0.5;
+    (m.lifesteal ?? 0) * 25 + (m.revive ?? 0) * 6 + (m.expPct ?? 0) * 4 + (m.goldPct ?? 0) * 0.5 +
+    (2 * (m.atk ?? 0)) / hero.atk + (m.hp ?? 0) / hero.maxHp + (m.def ?? 0) / hero.def;
 };
 
-/** Buy the best affordable upgrade per slot (selling what it replaces), then equip better drops. */
+/** Wear the best owned item per slot. */
+function equipBest(run: Run): void {
+  const owned = [...run.bag].map((id) => ITEM_BY_ID[id]);
+  for (const slot of ['weapon', 'armor'] as const) {
+    const best = owned.filter((it) => it.slot === slot).sort((a, b) => score(run, b) - score(run, a))[0];
+    if (best) run.equip(best.id);
+  }
+  const charms = owned.filter((it) => it.slot === 'charm').sort((a, b) => score(run, b) - score(run, a));
+  run.equipped.charms = run.equipped.charms.map((_, i) => charms[i]?.id ?? null);
+}
+
+/** Unlock slots, buy new gear that beats what is worn, then spend the rest enhancing worn gear. */
 function shop(run: Run): void {
-  const items = [...run.shopItems()].sort((a, b) => score(b) - score(a));
+  equipBest(run);
+  const slot = run.slotPrice();
+  if (slot !== null && !process.env.NOSLOT && run.gold >= slot * 1.5) run.unlockSlot();
+  const items = run.shopItems().filter((it) => !run.owns(it.id)).sort((a, b) => score(run, b, 0) - score(run, a, 0));
   for (const it of items) {
     if (!run.canBuy(it.id)) continue;
-    const current = run.equippedItems().filter((e) => e.slot === it.slot);
-    const full = it.slot === 'charm' ? current.length >= 2 : current.length >= 1;
-    const worst = current.sort((a, b) => score(a) - score(b))[0];
-    if (full && worst && score(worst) >= score(it)) continue;
-    if (full && worst) run.sell(worst.id);
-    if (!run.canBuy(it.id)) continue;
+    const worn = run.equippedItems().filter((e) => e.slot === it.slot);
+    const cap = it.slot === 'charm' ? run.equipped.charms.length : 1;
+    const worst = worn.sort((a, b) => score(run, a) - score(run, b))[0];
+    if (worn.length >= cap && worst && score(run, worst) >= score(run, it, 0)) continue;
     run.buy(it.id);
-    run.equip(it.id);
   }
-  for (const id of run.bag) {
-    if (run.isEquipped(id)) continue;
-    const it = ITEM_BY_ID[id];
-    const current = run.equippedItems().filter((e) => e.slot === it.slot);
-    const worst = current.sort((a, b) => score(a) - score(b))[0];
-    if (!worst || score(worst) < score(it)) {
-      if (worst && (it.slot !== 'charm' || current.length >= 2)) run.unequip(worst.id);
-      run.equip(id);
-    }
+  equipBest(run);
+  for (;;) {
+    const opts = run.equippedItems().filter((it) => run.canEnhance(it.id)).sort((a, b) => run.enhancePrice(a.id)! - run.enhancePrice(b.id)!);
+    if (!opts.length) break;
+    run.enhance(opts[0].id);
   }
 }
 
@@ -84,7 +97,7 @@ export function playRun(meta: MetaSave, seed: number, p: Profile): RunStats {
   const probe = mulberry32(seed ^ 0x9e3779b9);
   const run = new Run(meta);
   const stats = { fights: 0, losses: 0, wasted: 0 };
-  /** After a monster flees, the bot stops farming below this zone (a player would walk on). */
+  /** After a monster flees, the bot stops farming below this block (a player would walk on). Blocks are zone * ZONE_SUBS + sub. */
   let floor = 0;
   while (!run.over && stats.fights < 500) {
     run.allocatePreset(p.preset);
@@ -94,11 +107,15 @@ export function playRun(meta: MetaSave, seed: number, p: Profile): RunStats {
     if (!run.bossesBeaten.has(next) && winRate(run, () => run.bossEncounter(next), probe, 20) >= p.bossConfidence) {
       enc = run.bossEncounter(next);
     } else {
-      let zone = next;
-      if (p.smartZones) while (zone > floor && winRate(run, (r) => run.encounter(zone, r), probe) < 0.65) zone--;
-      enc = run.encounterOrScare(zone, rng);
+      let block = next * ZONE_SUBS + (p.smartZones ? ZONE_SUBS - 1 : Math.floor(rng() * ZONE_SUBS));
+      const at = (b: number) => [Math.floor(b / ZONE_SUBS), b % ZONE_SUBS] as const;
+      if (p.smartZones) {
+        while (block > floor && winRate(run, (r) => run.encounter(at(block)[0], r, at(block)[1]), probe) < 0.65) block--;
+      }
+      const [zone, sub] = at(block);
+      enc = run.encounterOrScare(zone, rng, sub);
       if (!enc) {
-        floor = Math.min(next, zone + 1); // scared off: no battle spent, move on
+        floor = Math.min(next * ZONE_SUBS + ZONE_SUBS - 1, block + 1); // scared off: no battle spent, move on
         continue;
       }
     }

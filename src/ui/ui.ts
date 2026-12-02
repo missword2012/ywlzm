@@ -1,8 +1,11 @@
 import { applyAudioSettings, audio, buzz } from '../audio/audio';
 import { ZONES } from '../core/data';
 import { fmt } from '../core/format';
-import { CHARM_SLOTS, describeMods, ITEM_BY_ID, ITEMS, itemPrice, sellPrice, SLOT_LABEL, type Item } from '../core/items';
-import type { BattleSummary, Run } from '../core/run';
+import { describeMods, GOLD_PLUS_CAP, ITEM_BY_ID, itemMods, ITEMS, MAX_CHARM_SLOTS, MAX_PLUS, SLOT_LABEL, type Item } from '../core/items';
+import { dropSources, dropTable, itemDropRates } from '../core/drops';
+import { subRange } from '../core/encounter';
+import { blockAt, BLOCKS_X, BLOCKS_Y, isGatePair, LAIR, linked } from '../core/world';
+import { HARD_DROP_PLUS, type BattleSummary, type Run } from '../core/run';
 import {
   buyUpgrade,
   CHARACTER_BY_ID,
@@ -255,7 +258,9 @@ export class Hud {
   private gaugeFill = h('div', 'gauge-fill');
   private allocBtn: HTMLButtonElement;
 
-  constructor(onAlloc: () => void, onGear: () => void, onMenu: () => void) {
+  constructor(onAlloc: () => void, onGear: () => void, onMenu: () => void, onMap: () => void) {
+    this.zone.addEventListener('click', onMap);
+    this.zone.title = '查看地图';
     const top = h('div', 'hud-top');
     const left = h('div', 'hud-left');
     left.append(this.level, this.zone);
@@ -275,7 +280,7 @@ export class Hud {
 
   update(run: Run, zoneName: string, gauge: number): void {
     this.level.textContent = `Lv ${fmt(run.level)}`;
-    this.zone.textContent = zoneName;
+    this.zone.textContent = `🗺 ${zoneName}`;
     this.battles.textContent = `⚔ 剩余战斗 ${run.battles}`;
     this.battles.classList.toggle('low', run.battles <= 6);
     this.gold.textContent = `● 金币 ${fmt(run.gold)}`;
@@ -292,6 +297,68 @@ export class Hud {
     this.el.remove();
   }
 }
+
+// ---------- World map ----------
+
+const SUB_SHORT = ['入口', '小径', '深处', '秘境'];
+
+/**
+ * Overview of the block grid: each block with its level range, which ways are open (gates in pink),
+ * zones still sealed, dragons left and where the hero stands.
+ */
+export function openWorldMap(run: Run, here: { bx: number; by: number } | null, onClose: () => void): void {
+  openModal((panel, close) => {
+    panel.append(h('div', 'panel-title', '地图'));
+    const grid = h('div', 'world-map');
+    grid.style.gridTemplateColumns = Array.from({ length: BLOCKS_X * 2 - 1 }, (_, i) => (i % 2 ? '2.4cqw' : '1fr')).join(' ');
+    const open = run.unlockedZone;
+    for (let gy = 0; gy < BLOCKS_Y * 2 - 1; gy++) {
+      for (let gx = 0; gx < BLOCKS_X * 2 - 1; gx++) {
+        const bx = gx >> 1;
+        const by = gy >> 1;
+        if (gx % 2 === 0 && gy % 2 === 0) {
+          const b = blockAt(bx, by);
+          const cell = h('div', 'wm-cell');
+          if (!b) cell.classList.add('sea');
+          else if (b.zone < 0) {
+            cell.classList.add('town');
+            cell.append(h('b', '', '小镇'));
+          } else {
+            const z = ZONES[b.zone];
+            cell.style.background = z.tiles.g1;
+            if (b.zone > open) cell.classList.add('locked');
+            if (b.sub === LAIR) {
+              cell.classList.add('lair');
+              const beaten = run.bossesBeaten.has(b.zone);
+              cell.append(h('b', '', beaten ? '✓ 龙宝' : '🐉 龙宝'), h('span', '', `Lv${fmt(bossLevelOf(run, b.zone))}`));
+            } else {
+              const r = subRange(b.zone, b.sub, run.hard);
+              cell.append(h('b', '', `${b.zone + 1}·${SUB_SHORT[b.sub]}`), h('span', '', `${fmt(r.lo)}~${fmt(r.hi)}`));
+            }
+            if (b.zone > open) cell.append(h('span', 'wm-lock', '🔒'));
+          }
+          if (here && here.bx === bx && here.by === by) cell.classList.add('here');
+          grid.append(cell);
+        } else if (gx % 2 !== gy % 2) {
+          // connector between two blocks
+          const a = blockAt(bx, by);
+          const b = gx % 2 ? blockAt(bx + 1, by) : blockAt(bx, by + 1);
+          const link = h('div', `wm-link ${gx % 2 ? 'h' : 'v'}`);
+          if (a && b && linked(a, b)) {
+            link.classList.add(isGatePair(a, b) ? 'gate' : 'open');
+            if (Math.max(a.zone, b.zone) > open) link.classList.add('shut');
+          }
+          grid.append(link);
+        } else grid.append(h('div', ''));
+      }
+    }
+    panel.append(grid);
+    const legend = h('div', 'note', '★ 你在这里　绿线＝相通　粉线＝区域关口（打败前一只龙宝后打开）　灰线＝还没打开。每块地写着怪物等级，越深越强、经验越多。');
+    panel.append(legend, button('关闭', () => (close(), onClose()), 'btn big'));
+  }, 'wide');
+}
+
+const bossLevelOf = (run: Run, zone: number): number => run.bossEncounter(zone).level;
 
 // ---------- Stat allocation ----------
 
@@ -331,7 +398,7 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
       h(
         'div',
         'note',
-        '体力每点 +6 · 攻击/防御每点 +2 · 敏捷提高连击与暴击 · 幸运增加金币',
+        '体力每点 +6 · 攻击/防御每点 +2 · 敏捷提高连击与暴击 · 幸运提高金币和装备掉率',
       ),
     );
 
@@ -418,12 +485,18 @@ export function openBattleResult(summary: BattleSummary, enemyName: string, onCo
     }
     const d = summary.battlesDelta;
     list.append(h('div', d >= 0 ? 'plus' : 'minus', `剩余战斗 ${d >= 0 ? '+' : ''}${d}`));
-    if (summary.bossCleared !== null) list.append(h('div', 'plus', '前方的桥通了！商店有新货了'));
+    if (summary.bossCleared !== null) list.append(h('div', 'plus', '新区域的关口打开了！商店有新货了'));
     panel.append(list);
     if (summary.drop) {
       const it = ITEM_BY_ID[summary.drop];
       const box = h('div', 'drop');
-      box.append(icon(`item_${it.id}`, 'item-icon'), h('span', '', `掉落了「${it.name}」！`));
+      const text =
+        summary.dropPlus === null
+          ? `「${it.name}」已经满级，换成了金币`
+          : summary.dropPlus === 0
+            ? `掉落了「${it.name}」！已放进仓库，以后每局都能用`
+            : `又拿到「${it.name}」，继承强化到 +${summary.dropPlus}！`;
+      box.append(icon(`item_${it.id}`, 'item-icon'), h('span', '', text));
       panel.append(box);
     }
     if (summary.newPearl !== null) {
@@ -487,25 +560,45 @@ export function openRunEnd(run: Run, meta: MetaSave, onAgain: () => void, onTitl
   });
 }
 
-// ---------- Gear: shop + bag ----------
+// ---------- Gear: shop + 仓库 ----------
+
+const plusName = (it: Item, plus: number): string => (plus > 0 ? `${it.name} +${plus}` : it.name);
 
 function itemRow(run: Run, it: Item, actions: HTMLElement[]): HTMLElement {
   const row = h('div', 'item-row');
+  const owned = run.owns(it.id);
+  const plus = run.plus(it.id);
   if (run.isEquipped(it.id)) row.classList.add('equipped');
   const info = h('div', 'item-info');
-  const name = h('div', 'item-name', it.name);
+  const name = h('div', 'item-name', plusName(it, plus));
   name.append(h('span', 'item-tag', SLOT_LABEL[it.slot]));
+  if (!it.shop) name.append(h('span', 'item-tag rare', '掉落限定'));
   if (run.isEquipped(it.id)) name.append(h('span', 'item-tag on', '装备中'));
-  info.append(name, h('div', 'item-mods', describeMods(it.mods).join(' · ')));
+  else if (owned) name.append(h('span', 'item-tag', '已拥有'));
+  info.append(name, h('div', 'item-mods', describeMods(itemMods(it, plus)).join(' · ')));
+  if (owned && plus < MAX_PLUS) {
+    info.append(h('div', 'item-mods next', `+${plus + 1}：${describeMods(itemMods(it, plus + 1)).join(' · ')}`));
+  }
   const act = h('div', 'item-actions');
   act.append(...actions);
   row.append(icon(`item_${it.id}`, 'item-icon'), info, act);
   return row;
 }
 
+/** Enhance button for an owned item, or a label saying why it can't be enhanced with gold. */
+function enhanceButton(run: Run, it: Item, render: () => void): HTMLElement {
+  const plus = run.plus(it.id);
+  if (plus >= MAX_PLUS) return h('span', 'item-tag on', '满级');
+  const cost = run.enhancePrice(it.id);
+  if (cost === null) return h('span', 'item-tag', '靠掉落继承');
+  const b = button(`强化 ● ${fmt(cost)}`, () => (run.enhance(it.id), audio.sfx('coin'), render()), 'btn tiny');
+  b.disabled = !run.canEnhance(it.id);
+  return b;
+}
+
 export function openGear(run: Run, onClose: () => void): void {
   openModal((panel, close) => {
-    let tab: 'shop' | 'bag' = 'shop';
+    let tab: 'shop' | 'bag' | 'book' = 'shop';
     const head = h('div', 'gear-head');
     const gold = h('div', 'gold');
     const slots = h('div', 'slots');
@@ -513,61 +606,129 @@ export function openGear(run: Run, onClose: () => void): void {
     const list = h('div', 'item-list');
     const tabBtns = {
       shop: button('商店', () => ((tab = 'shop'), render()), 'tab'),
-      bag: button('背包', () => ((tab = 'bag'), render()), 'tab'),
+      bag: button('仓库', () => ((tab = 'bag'), render()), 'tab'),
+      book: button('图鉴', () => ((tab = 'book'), render()), 'tab'),
     };
-    tabs.append(tabBtns.shop, tabBtns.bag);
+    tabs.append(tabBtns.shop, tabBtns.bag, tabBtns.book);
     head.append(h('div', 'panel-title', '装备'), gold);
-    panel.append(head, slots, tabs, list, button('关闭', () => (close(), onClose()), 'btn big'));
+    panel.append(
+      head,
+      slots,
+      tabs,
+      list,
+      h('div', 'note', `装备永久保留，每局都能用；金币每局清空。金币最多强化到 +${GOLD_PLUS_CAP}，再往上要靠打到重复装备（继承）。`),
+      button('关闭', () => (close(), onClose()), 'btn big'),
+    );
 
     function slotBox(label: string, id: string | null): HTMLElement {
       const box = h('div', 'slot');
       if (id) {
         box.append(icon(`item_${id}`, 'item-icon'));
-        box.title = ITEM_BY_ID[id].name;
+        const p = run.plus(id);
+        if (p > 0) box.append(h('span', 'slot-plus', `+${p}`));
+        box.title = plusName(ITEM_BY_ID[id], p);
         box.classList.add('filled');
         box.addEventListener('click', () => (run.unequip(id), render()));
       } else box.append(h('span', 'slot-empty', label));
       return box;
     }
 
+    function lockedSlot(): HTMLElement {
+      const cost = run.slotPrice()!;
+      const box = h('button', 'slot locked');
+      box.append(h('span', 'slot-empty', `🔒\n● ${fmt(cost)}`));
+      box.title = `花 ${fmt(cost)} 金币永久解锁一个饰品栏`;
+      box.disabled = run.gold < cost;
+      box.addEventListener('click', () => (run.unlockSlot(), audio.sfx('coin'), render()));
+      return box;
+    }
+
     function render(): void {
       gold.textContent = `● ${fmt(run.gold)}`;
+      const charmBoxes = run.equipped.charms.map((id) => slotBox('饰品', id));
+      const locked = MAX_CHARM_SLOTS - run.equipped.charms.length;
       slots.replaceChildren(
         slotBox('武器', run.equipped.weapon),
         slotBox('护甲', run.equipped.armor),
-        ...Array.from({ length: CHARM_SLOTS }, (_, i) => slotBox('饰品', run.equipped.charms[i])),
+        ...charmBoxes,
+        ...(locked > 0 ? [lockedSlot()] : []),
       );
       tabBtns.shop.classList.toggle('active', tab === 'shop');
       tabBtns.bag.classList.toggle('active', tab === 'bag');
+      tabBtns.book.classList.toggle('active', tab === 'book');
       list.replaceChildren();
+      if (tab === 'book') return renderBook();
 
       if (tab === 'shop') {
         const items = run.shopItems();
         for (const it of [...items].reverse()) {
-          const owned = run.bag.has(it.id);
-          const price = itemPrice(it);
-          const buy = button(owned ? '已拥有' : `● ${fmt(price)}`, () => (run.buy(it.id), audio.sfx('coin'), render()), 'btn tiny');
-          buy.disabled = !run.canBuy(it.id);
-          list.append(itemRow(run, it, [buy]));
+          let act: HTMLElement;
+          if (run.owns(it.id)) act = enhanceButton(run, it, render);
+          else {
+            const buy = button(`● ${fmt(run.price(it.id))}`, () => (run.buy(it.id), audio.sfx('coin'), render()), 'btn tiny');
+            buy.disabled = !run.canBuy(it.id);
+            act = buy;
+          }
+          list.append(itemRow(run, it, [act]));
         }
         const lockedTier = ITEMS.find((it) => !items.includes(it))?.tier;
         if (lockedTier !== undefined) {
           list.append(h('div', 'note', `打败「${ZONES[lockedTier - 1].boss.name}」后会进新货`));
         }
       } else {
-        const owned = ITEMS.filter((it) => run.bag.has(it.id));
-        if (!owned.length) list.append(h('div', 'note', '背包空空的，去商店看看吧'));
+        const owned = ITEMS.filter((it) => run.owns(it.id));
+        if (!owned.length) list.append(h('div', 'note', '仓库空空的，去商店看看吧'));
         for (const it of owned) {
           const eq = run.isEquipped(it.id);
           list.append(
             itemRow(run, it, [
               button(eq ? '卸下' : '装备', () => (eq ? run.unequip(it.id) : run.equip(it.id), render()), 'btn tiny'),
-              button(`卖 ${fmt(sellPrice(it))}`, () => (run.sell(it.id), render()), 'btn tiny ghost'),
+              enhanceButton(run, it, render),
             ]),
           );
         }
       }
     }
+    /** Every item with where it comes from and, for drops, the chance at the hero's current luck. */
+    function renderBook(): void {
+      const f = run.luckFactor();
+      const owned = ITEMS.filter((it) => run.owns(it.id)).length;
+      list.append(
+        h(
+          'div',
+          'note',
+          `已收集 ${owned} / ${ITEMS.length}　幸运 ${fmt(run.alloc.luk)}（掉率加成 ${Math.round(f * 100)}%）` +
+            (run.dropMult > 1 ? `　角色掉率 ×${run.dropMult}` : '') +
+            (run.hard ? `　困难掉落直接 +${HARD_DROP_PLUS}` : ''),
+        ),
+      );
+      ZONES.forEach((z, zi) => {
+        list.append(h('div', 'book-zone', `${zi + 1}. ${z.name}`));
+        for (const it of ITEMS.filter((x) => x.tier === zi)) {
+          const known = run.owns(it.id) || it.shop;
+          const row = h('div', 'item-row book');
+          if (!run.owns(it.id)) row.classList.add('unowned');
+          const info = h('div', 'item-info');
+          const name = h('div', 'item-name', known ? plusName(it, run.plus(it.id)) : '？？？');
+          name.append(h('span', 'item-tag', SLOT_LABEL[it.slot]));
+          if (!it.shop) name.append(h('span', 'item-tag rare', '掉落限定'));
+          info.append(name);
+          if (known) info.append(h('div', 'item-mods', describeMods(itemMods(it, run.plus(it.id))).join(' · ')));
+          const where: string[] = [];
+          if (it.shop) where.push(zi === 0 ? '商店' : `商店（打败${ZONES[zi - 1].boss.name}后）`);
+          for (const src of dropSources(it.id)) {
+            const rate = itemDropRates(dropTable(src.zone, src.species), f, run.dropMult).get(it.id) ?? 0;
+            where.push(`${src.name} ${rate >= 0.01 ? (rate * 100).toFixed(1) : (rate * 100).toFixed(2)}%`);
+          }
+          info.append(h('div', 'item-mods next', `来源：${where.join('、')}`));
+          const ico = icon(`item_${it.id}`, 'item-icon');
+          if (!known) ico.classList.add('silhouette');
+          row.append(ico, info);
+          list.append(row);
+        }
+      });
+    }
+
     render();
   }, 'wide');
 }

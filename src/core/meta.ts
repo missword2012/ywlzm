@@ -99,7 +99,7 @@ export const characterMods = (id: CharacterId): Mods => ({ ...emptyMods(), ...CH
 /** Hard mode multiplies every monster and dragon level. */
 export const HARD_LEVEL_MULT = 100;
 /** Extra per-zone dragon toughness in hard mode (on top of BOSS_ZONE_SCALE). */
-export const HARD_BOSS_SCALE = 1.2;
+export const HARD_BOSS_SCALE = 3;
 /** Each hard pearl adds this to all stats (normal pearls give PEARL_BLESSING). */
 export const HARD_PEARL_BLESSING = 0.1;
 export const HARD_CANDY_MULT = 2;

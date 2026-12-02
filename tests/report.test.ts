@@ -2,8 +2,9 @@
 // Run with: npm run sim        (SEEDS=32 for more samples; SCARE=0 / FLOOR=0 switch off the anti-grind rules)
 import { describe, it } from 'vitest';
 import { ZONES } from '../src/core/data';
-import { spawnTuning } from '../src/core/encounter';
+import { bossTuning, spawnTuning } from '../src/core/encounter';
 import { expTuning } from '../src/core/stats';
+import { gearTuning } from '../src/core/items';
 import { Run } from '../src/core/run';
 import { campaign, firstRunWith, PROFILES, type CampaignRow } from './bot';
 
@@ -25,6 +26,11 @@ describe.skipIf(!ENABLED)('balance report', () => {
     if (process.env.SCARE !== undefined) Run.scareRatio = Number(process.env.SCARE);
     if (process.env.FLOOR !== undefined) spawnTuning.floorRatio = Number(process.env.FLOOR);
     if (process.env.EXP_K !== undefined) expTuning.k = Number(process.env.EXP_K);
+    if (process.env.FLAT !== undefined) gearTuning.flat = Number(process.env.FLAT);
+    if (process.env.PLUS !== undefined) gearTuning.plus = Number(process.env.PLUS);
+    if (process.env.PCT !== undefined) gearTuning.pct = Number(process.env.PCT);
+    if (process.env.BOSS !== undefined) bossTuning.zoneScale = Number(process.env.BOSS);
+    if (process.env.HBOSS !== undefined) bossTuning.hardScale = Number(process.env.HBOSS);
     const table: Record<string, Record<string, string>> = {};
     for (const [key, profile] of Object.entries(PROFILES)) {
       const camps: CampaignRow[][] = [];
@@ -42,7 +48,7 @@ describe.skipIf(!ENABLED)('balance report', () => {
         '输%': ((100 * normalRuns.reduce((n, r) => n + r.losses, 0)) / fights).toFixed(1),
       };
     }
-    console.log(`\n${SEEDS} campaigns × ${RUNS} runs per profile; scare ${Run.scareRatio}, spawn floor ${spawnTuning.floorRatio}, exp k ${expTuning.k}`);
+    console.log(`\n${SEEDS} campaigns × ${RUNS} runs per profile; scare ${Run.scareRatio}, spawn floor ${spawnTuning.floorRatio}, exp k ${expTuning.k}, gear flat ${gearTuning.flat} plus ${gearTuning.plus} pct ${gearTuning.pct}, boss ${bossTuning.zoneScale} hard ${bossTuning.hardScale}`);
     console.table(table);
   }, 600_000);
 });

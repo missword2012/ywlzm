@@ -151,7 +151,9 @@ describe('save codes', () => {
   it('migrate a v1 save and drop bad values', () => {
     const v1 = { version: 1, pearls: [true, true, false], bestLevel: 999, runs: 4, autoPreset: 'attack' };
     const m = normalizeMeta(v1);
-    expect(m.version).toBe(2);
+    expect(m.version).toBe(3);
+    expect(m.gear).toEqual({});
+    expect(m.loadout.charms).toEqual([null, null]);
     expect(m.pearls.slice(0, 3)).toEqual([true, true, false]);
     expect(m.candy).toBe(0);
     expect(m.character).toBe('dango');

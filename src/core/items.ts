@@ -1,13 +1,25 @@
 import { ZONES } from './data';
+import { fmt } from './format';
 
-// Equipment. Bonuses are percentages so gear stays relevant as levels inflate.
-// Gear is bought (or dropped) per run and lost when the run ends, like gold.
+// Equipment that is kept forever (继承): gear bought or dropped in a run stays in the 仓库 for every
+// later run, while gold still resets. Weapons and armor give a flat bonus sized to their zone (big
+// early in a run) plus a percentage (still useful as levels inflate). Getting a copy of an item you
+// already own, or paying gold at the shop, raises its +N level, which scales its numbers.
 
 export type Slot = 'weapon' | 'armor' | 'charm';
 export const SLOT_LABEL: Record<Slot, string> = { weapon: '武器', armor: '护甲', charm: '饰品' };
-export const CHARM_SLOTS = 2;
+/** Charm slots every save starts with, and the most that can be unlocked. */
+export const BASE_CHARM_SLOTS = 2;
+export const MAX_CHARM_SLOTS = 4;
+export const MAX_PLUS = 10;
+/** Gold can raise an item to this +N; beyond it only duplicate drops (继承) help. */
+export const GOLD_PLUS_CAP = 5;
 
 export interface Mods {
+  /** Flat stats, added before every multiplier. */
+  hp: number;
+  atk: number;
+  def: number;
   hpPct: number;
   atkPct: number;
   defPct: number;
@@ -25,8 +37,17 @@ export interface Mods {
 }
 
 export const emptyMods = (): Mods => ({
-  hpPct: 0, atkPct: 0, defPct: 0, combo: 0, crit: 0, lifesteal: 0, revive: 0, expPct: 0, goldPct: 0, encounterPct: 0,
+  hp: 0, atk: 0, def: 0, hpPct: 0, atkPct: 0, defPct: 0, combo: 0, crit: 0, lifesteal: 0, revive: 0, expPct: 0, goldPct: 0, encounterPct: 0,
 });
+
+/**
+ * How much each +1 adds, as a fraction of the item's base value. Raw stats grow fast; chance-like
+ * effects grow slowly so they stay under the battle caps even at +10.
+ */
+export const PLUS_GROWTH: Record<keyof Mods, number> = {
+  hp: 0.1, atk: 0.1, def: 0.1, hpPct: 0.2, atkPct: 0.2, defPct: 0.2,
+  expPct: 0.1, goldPct: 0.1, combo: 0.05, crit: 0.05, lifesteal: 0.05, revive: 0.05, encounterPct: 0.03,
+};
 
 export type IconId = 'spoon' | 'sling' | 'staff' | 'hammer' | 'sword' | 'wand' | 'cloak' | 'armor' | 'charm' | 'hat' | 'bell' | 'clover' | 'fruit' | 'feather' | 'cat' | 'heart' | 'jar' | 'glasses' | 'clip' | 'boomerang' | 'shield' | 'scarf' | 'dress';
 
@@ -39,15 +60,26 @@ export interface Item {
   priceMult: number;
   icon: IconId;
   color: string;
+  /** Values at +0. */
   mods: Partial<Mods>;
+  /** False for drop-only gear: never sold, only found on the monster in `drops.ts`. */
+  shop: boolean;
 }
 
-const w = (id: string, name: string, tier: number, icon: IconId, color: string, mods: Partial<Mods>, priceMult = 1.4): Item =>
-  ({ id, name, slot: 'weapon', tier, icon, color, mods, priceMult });
-const a = (id: string, name: string, tier: number, icon: IconId, color: string, mods: Partial<Mods>, priceMult = 1.3): Item =>
-  ({ id, name, slot: 'armor', tier, icon, color, mods, priceMult });
+/** Flat bonus per tier: about half of what a monster at the bottom of that zone brings. */
+export const WEAPON_ATK = [4, 18, 120, 900, 7000, 50000];
+export const ARMOR_DEF = [3, 11, 75, 550, 4200, 30000];
+export const ARMOR_HP = [10, 45, 300, 2200, 17000, 120000];
+
+/** `flat` scales the tier's flat bonus (1 = standard, 0 = none). */
+const w = (id: string, name: string, tier: number, icon: IconId, color: string, mods: Partial<Mods>, priceMult = 1.4, flat = 1): Item =>
+  ({ id, name, slot: 'weapon', tier, icon, color, mods: { atk: Math.round(WEAPON_ATK[tier] * flat), ...mods }, priceMult, shop: true });
+const a = (id: string, name: string, tier: number, icon: IconId, color: string, mods: Partial<Mods>, priceMult = 1.3, flat = 1): Item =>
+  ({ id, name, slot: 'armor', tier, icon, color, mods: { hp: Math.round(ARMOR_HP[tier] * flat), def: Math.round(ARMOR_DEF[tier] * flat), ...mods }, priceMult, shop: true });
 const c = (id: string, name: string, tier: number, icon: IconId, color: string, mods: Partial<Mods>, priceMult = 1): Item =>
-  ({ id, name, slot: 'charm', tier, icon, color, mods, priceMult });
+  ({ id, name, slot: 'charm', tier, icon, color, mods, priceMult, shop: true });
+/** Drop-only: same item, never in the shop. */
+const drop = (it: Item): Item => ({ ...it, shop: false });
 
 export const ITEMS: Item[] = [
   // weapons
@@ -83,26 +115,82 @@ export const ITEMS: Item[] = [
   c('glasses', '暴击眼镜', 4, 'glasses', '#8fd3ff', { crit: 0.12, combo: 0.06 }),
   c('dragonheart', '龙之心', 5, 'heart', '#ff5d8f', { lifesteal: 0.12, hpPct: 0.2 }, 1.6),
   c('candyjar', '星星糖罐', 5, 'jar', '#ffd36e', { expPct: 0.5, goldPct: 1.5 }, 1.4),
+
+  // Drop-only gear (see drops.ts): one rare item per monster species, one treasure per dragon.
+  // A little stronger than the shop gear of the same zone, so hunting with luck pays off.
+  drop(a('jellyshield', '果冻小盾', 0, 'shield', '#7fe3c4', { hpPct: 0.1, defPct: 0.2 }, 1.3, 1.5)),
+  drop(c('bunnyband', '兔耳发箍', 0, 'clip', '#fff0f5', { combo: 0.06, crit: 0.04 })),
+  drop(w('berrysword', '草莓剑', 0, 'sword', '#ff4f73', { atkPct: 0.2, lifesteal: 0.02 }, 1.4, 1.5)),
+  drop(c('shroomhat', '蘑菇帽', 1, 'hat', '#ff6b6b', { hpPct: 0.2, defPct: 0.1 })),
+  drop(w('grapestaff', '葡萄法杖', 1, 'staff', '#b98cff', { atkPct: 0.3 }, 1.4, 1.3)),
+  drop(a('sporecape', '孢子斗篷', 1, 'cloak', '#ffb27a', { hpPct: 0.3, defPct: 0.3 }, 1.3, 1.5)),
+  drop(c('cottonbell', '棉花糖铃', 2, 'bell', '#e8d6ff', { expPct: 0.25 })),
+  drop(w('bubblewand', '泡泡棒', 2, 'wand', '#8ccfff', { atkPct: 0.35, combo: 0.05 }, 1.4, 1.3)),
+  drop(c('cloudwing', '云朵翅膀', 2, 'feather', '#c9b2ff', { revive: 0.4 })),
+  drop(c('starcharm', '海星护符', 3, 'charm', '#ffa35c', { crit: 0.1, atkPct: 0.1 })),
+  drop(a('sodaarmor', '汽水铠甲', 3, 'armor', '#5fe0e6', { hpPct: 0.45, defPct: 0.45 }, 1.3, 1.5)),
+  drop(w('pearltrident', '珍珠三叉戟', 3, 'staff', '#7fdcc0', { atkPct: 0.5, crit: 0.08 }, 1.4, 1.6)),
+  drop(a('snowscarf', '雪兔围巾', 4, 'scarf', '#eaf4ff', { hpPct: 1.0 }, 1.3, 1.4)),
+  drop(c('iceglasses', '冰晶眼镜', 4, 'glasses', '#a8e4ff', { crit: 0.1, combo: 0.1 })),
+  drop(w('icecreamhammer', '雪糕锤', 4, 'hammer', '#9fd0ff', { atkPct: 0.7 }, 1.4, 1.7)),
+  drop(c('puddingjar', '布丁罐', 5, 'jar', '#ff8a5c', { expPct: 0.5, goldPct: 1 })),
+  drop(c('flameheart', '火焰之心', 5, 'heart', '#ff4f4f', { lifesteal: 0.1, atkPct: 0.2 })),
+  drop(w('kingscepter', '龙王权杖', 5, 'wand', '#a85cff', { atkPct: 0.9, crit: 0.12, combo: 0.08 }, 1.4, 2)),
 ];
 
 export const ITEM_BY_ID: Record<string, Item> = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 
-/** About twelve typical fights' worth of gold in the item's zone. */
+/** Gold a typical fight pays in a zone (before luck and gear). */
+const typicalGold = (tier: number): number => {
+  const z = ZONES[tier];
+  return 1.5 * Math.sqrt(z.lo * z.hi) * z.goldBonus;
+};
+const round10 = (x: number): number => Math.max(10, Math.round(x / 10) * 10);
+
+/** About 25 typical fights' worth of gold in the item's zone: gear is kept forever, so it costs more than a one-run buy. */
 export function itemPrice(item: Item): number {
-  const z = ZONES[item.tier];
-  const typical = 1.5 * Math.sqrt(z.lo * z.hi) * z.goldBonus;
-  return Math.max(10, Math.round((typical * 12 * item.priceMult) / 10) * 10);
+  return round10(typicalGold(item.tier) * 25 * item.priceMult);
 }
 
-export const sellPrice = (item: Item): number => Math.floor(itemPrice(item) / 2);
+/** Gold to go from +plus to +(plus+1) at the shop. */
+export const enhanceCost = (item: Item, plus: number): number => round10(itemPrice(item) * 0.5 * 1.45 ** plus);
+
+/** Gold given instead when a drop lands on an item already at +MAX_PLUS. */
+export const salvageGold = (item: Item): number => Math.floor(itemPrice(item) / 4);
+
+/** Gold to unlock charm slot number `slots + 1` (permanent). */
+export function charmSlotCost(slots: number): number {
+  const tier = slots <= 2 ? 2 : 4;
+  return round10(typicalGold(tier) * 40);
+}
+
+/** Knobs for `npm run sim` (FLAT=, PLUS=); the game always uses 1. */
+export const gearTuning = { flat: 1, plus: 1, pct: 1 };
+
+const FLAT_KEYS = new Set<keyof Mods>(['hp', 'atk', 'def']);
+const PCT_KEYS = new Set<keyof Mods>(['hpPct', 'atkPct', 'defPct']);
+
+/** An item's mods at a +N level. */
+export function itemMods(item: Item, plus = 0): Partial<Mods> {
+  const out: Partial<Mods> = {};
+  for (const [k, v] of Object.entries(item.mods) as [keyof Mods, number][]) {
+    const tune = FLAT_KEYS.has(k) ? gearTuning.flat : PCT_KEYS.has(k) ? gearTuning.pct : 1;
+    const x = v * tune * (1 + PLUS_GROWTH[k] * gearTuning.plus * plus);
+    out[k] = FLAT_KEYS.has(k) ? Math.round(x) : x;
+  }
+  return out;
+}
 
 const PCT = (x: number) => `${Math.round(x * 100)}%`;
 
 /** Human-readable effect list, e.g. "攻击 +70%". */
 export function describeMods(m: Partial<Mods>): string[] {
   const out: string[] = [];
+  if (m.atk) out.push(`攻击 +${fmt(m.atk)}`);
   if (m.atkPct) out.push(`攻击 +${PCT(m.atkPct)}`);
+  if (m.hp) out.push(`体力 +${fmt(m.hp)}`);
   if (m.hpPct) out.push(`体力 +${PCT(m.hpPct)}`);
+  if (m.def) out.push(`防御 +${fmt(m.def)}`);
   if (m.defPct) out.push(`防御 +${PCT(m.defPct)}`);
   if (m.crit) out.push(`暴击率 +${PCT(m.crit)}`);
   if (m.combo) out.push(`连击率 +${PCT(m.combo)}`);

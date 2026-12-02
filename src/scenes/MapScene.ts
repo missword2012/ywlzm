@@ -4,19 +4,35 @@ import { heroTex } from '../art/textures';
 import { audio } from '../audio/audio';
 import { ZONE_TRANSPOSE } from '../audio/tracks';
 import { ZONES } from '../core/data';
-import { zoneRange, type Encounter } from '../core/encounter';
+import { subRange, type Encounter } from '../core/encounter';
 import { fmt } from '../core/format';
 import { mulberry32, randomSeed, type Rng } from '../core/rng';
 import { Run, type BattleSummary } from '../core/run';
 import { saveMeta } from '../core/save';
-import { buildWorld, COLS, isBlocked, isRiverRow, Kind, KINDS, ROWS, TILE, TOWN_PALETTE, zoneOfRow, type World } from '../core/world';
+import {
+  BLOCK,
+  buildWorld,
+  cellAtPx,
+  COLS,
+  isBlocked,
+  isHuntingCell,
+  Kind,
+  KINDS,
+  LAIR,
+  ROWS,
+  TILE,
+  TOWN_PALETTE,
+  type World,
+} from '../core/world';
 import { FONT, requireRun, state } from '../state';
-import { Hud, isModalOpen, openAlloc, openConfirm, openGear, openMenu, openRunEnd, showToast } from '../ui/ui';
+import { Hud, isModalOpen, openAlloc, openConfirm, openGear, openMenu, openRunEnd, openWorldMap, showToast } from '../ui/ui';
 
 const ZOOM = 4;
 const SPEED = 62; // world px per second
 /** Average walking distance (px) between random encounters. */
 const ENCOUNTER_DIST = TILE * 9;
+/** Names of a zone's levelled blocks, gentle to tough. */
+const SUB_NAMES = ['入口', '小径', '深处', '秘境'];
 
 interface BossSprite {
   zone: number;
@@ -39,6 +55,11 @@ export class MapScene extends Phaser.Scene {
   private walkTime = 0;
   private musicZone = -1;
   private ambient!: Ambient;
+  /** Glowing barriers over gates into zones that are still locked. */
+  private barriers: { zone: number; img: Phaser.GameObjects.Rectangle }[] = [];
+  private lockedToastAt = 0;
+  /** Direction of the move that bumped into a dragon. */
+  private bumpDir = { x: 0, y: 1 };
 
   constructor() {
     super('Map');
@@ -76,6 +97,16 @@ export class MapScene extends Phaser.Scene {
         return { ...b, sprite, pearl };
       });
 
+    this.barriers = this.world.gates.map((g) => {
+      const img = this.add
+        .rectangle(g.col * TILE + TILE / 2, g.row * TILE + TILE / 2, TILE, TILE, 0xff8fb8, 0.6)
+        .setStrokeStyle(1, 0xffffff, 0.9)
+        .setDepth(g.row * TILE + TILE);
+      this.tweens.add({ targets: img, alpha: 0.3, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+      return { zone: g.zone, img };
+    });
+    this.refreshBarriers();
+
     const sp = this.world.spawn;
     this.hero = this.add.image(sp.col * TILE + TILE / 2, sp.row * TILE + TILE / 2, heroTex(run.character)).setOrigin(0.5, 0.9);
 
@@ -92,6 +123,7 @@ export class MapScene extends Phaser.Scene {
       () => this.openAllocation(),
       () => this.openGearPanel(),
       () => openMenu(() => {}, () => this.endRun()),
+      () => this.openMap(),
     );
     this.ambient = new Ambient(this);
     this.events.once('shutdown', () => (this.hud.destroy(), this.ambient.destroy()));
@@ -99,16 +131,27 @@ export class MapScene extends Phaser.Scene {
     this.playZoneMusic(true);
   }
 
+  /** Zone under the hero's feet (-1 town / walls). */
+  private heroZone(): number {
+    return cellAtPx(this.world, this.hero.x, this.hero.y - 1)?.zone ?? -1;
+  }
+
+  /** Barriers vanish once their zone is open (its previous dragon beaten this run). */
+  private refreshBarriers(): void {
+    const open = requireRun().unlockedZone;
+    for (const b of this.barriers) b.img.setVisible(b.zone > open);
+  }
+
   /** Map music follows the zone the hero is in (town uses the first zone's key). */
   private playZoneMusic(force = false): void {
-    const zone = Math.max(0, zoneOfRow(Math.floor(this.hero.y / TILE)));
+    const zone = Math.max(0, this.heroZone());
     if (!force && zone === this.musicZone) return;
     this.musicZone = zone;
     audio.music('map', ZONE_TRANSPOSE[zone] ?? 0);
   }
 
   update(_time: number, delta: number): void {
-    this.ambient.update(zoneOfRow(Math.floor(this.hero.y / TILE)));
+    this.ambient.update(this.heroZone());
     if (this.busy || isModalOpen()) return;
     const dir = this.inputDir();
     if (dir.lengthSq() === 0) {
@@ -125,20 +168,20 @@ export class MapScene extends Phaser.Scene {
     this.walkTime += delta;
     this.hero.setAngle(moved > 0 ? Math.sin(this.walkTime / 70) * 6 : 0);
 
-    const row = Math.floor(this.hero.y / TILE);
-    const zone = zoneOfRow(row);
+    const cell = cellAtPx(this.world, this.hero.x, this.hero.y - 1);
     this.playZoneMusic();
-    if (moved > 0 && zone >= 0 && !isRiverRow(row)) {
+    if (moved > 0 && isHuntingCell(cell)) {
+      const zone = cell.zone;
       this.gauge += (moved / ENCOUNTER_DIST) * Math.max(0.2, 1 + requireRun().mods().encounterPct);
       if (this.gauge >= this.gaugeNeed) {
         this.gauge = 0;
         this.gaugeNeed = 0.7 + this.rng() * 0.6;
-        const enc = requireRun().encounterOrScare(zone, this.rng);
+        const enc = requireRun().encounterOrScare(zone, this.rng, cell.sub);
         if (enc) {
           this.startBattle(enc);
           return;
         }
-        showToast(`${ZONES[zone].species[0].name}们看到你就逃跑了～ 去更远的地方吧`);
+        showToast(`${ZONES[zone].species[0].name}们看到你就逃跑了～ 去更深的地方吧`);
       }
     }
     this.refreshHud();
@@ -173,19 +216,40 @@ export class MapScene extends Phaser.Scene {
     for (const [cx, cy] of corners) {
       const boss = this.bossAt(cx, cy);
       if (boss) {
+        this.bumpDir = { x: Math.sign(dx), y: Math.sign(dy) };
         this.offerBoss(boss);
         return 0;
       }
       if (isBlocked(this.world, cx, cy)) return 0;
+      const c = cellAtPx(this.world, cx, cy);
+      if (c && c.zone > requireRun().unlockedZone) {
+        this.lockedHint(c.zone);
+        return 0;
+      }
     }
     this.hero.setPosition(nx, ny);
     return Math.abs(dx) + Math.abs(dy);
   }
 
+  private openMap(): void {
+    if (this.busy || isModalOpen()) return;
+    this.busy = true;
+    const here = { bx: Math.floor(this.hero.x / TILE / BLOCK), by: Math.floor((this.hero.y - 1) / TILE / BLOCK) };
+    openWorldMap(requireRun(), here, () => (this.busy = false));
+  }
+
+  /** Bumping a sealed gate explains what opens it (at most every few seconds). */
+  private lockedHint(zone: number): void {
+    if (this.time.now - this.lockedToastAt < 2500) return;
+    this.lockedToastAt = this.time.now;
+    showToast(`结界封住了「${ZONES[zone].name}」：先打败${ZONES[zone - 1].boss.name}`);
+  }
+
   private bossAt(px: number, py: number): BossSprite | undefined {
     const col = Math.floor(px / TILE);
     const row = Math.floor(py / TILE);
-    return this.bosses.find((b) => b.col === col && b.row === row);
+    // the dragon fills the middle 3×3 of its lair, so it can't be walked past
+    return this.bosses.find((b) => Math.abs(b.col - col) <= 1 && Math.abs(b.row - row) <= 1);
   }
 
   private offerBoss(b: BossSprite): void {
@@ -198,13 +262,15 @@ export class MapScene extends Phaser.Scene {
       [
         `Lv ${fmt(enc.level)}`,
         run.pearls[b.zone] ? `「${boss.pearlName}」已经拿到啦` : `守护着「${boss.pearlName}」${run.hard ? '（困难）' : ''}`,
-        '打赢它就能过桥，还能多拿几次战斗',
+        '打赢它就能打开通往下一片区域的关口，还能多拿几次战斗',
       ],
       '挑战！',
       '再想想',
       () => this.startBattle(enc),
       () => {
-        this.hero.y += 6;
+        // step back the way the hero came, so the prompt doesn't pop up again at once
+        const back = { x: this.hero.x - this.bumpDir.x * 6, y: this.hero.y - this.bumpDir.y * 6 };
+        if (!isBlocked(this.world, back.x, back.y)) this.hero.setPosition(back.x, back.y);
         this.busy = false;
       },
     );
@@ -232,8 +298,10 @@ export class MapScene extends Phaser.Scene {
         this.tweens.add({ targets: [b.sprite, b.pearl], alpha: 0, y: '-=20', duration: 500, onComplete: () => (b.sprite.destroy(), b.pearl.destroy()) });
         this.bosses = this.bosses.filter((x) => x !== b);
       }
+      this.refreshBarriers();
     }
-    if (summary.newPearl !== null) saveMeta(state.meta);
+    // Pearls and gear outlive the run, so save them right away.
+    if (summary.newPearl !== null || summary.drop !== null) saveMeta(state.meta);
     if (summary.levelAfter > summary.levelBefore) this.levelUpBurst(summary.levelAfter - summary.levelBefore);
     this.refreshHud();
 
@@ -285,6 +353,7 @@ export class MapScene extends Phaser.Scene {
     if (this.busy) return;
     this.busy = true;
     openGear(requireRun(), () => {
+      saveMeta(state.meta);
       this.busy = false;
       this.refreshHud();
     });
@@ -310,11 +379,18 @@ export class MapScene extends Phaser.Scene {
   }
 
   private refreshHud(): void {
-    const row = Math.floor(this.hero.y / TILE);
-    const zone = zoneOfRow(row);
     const run = requireRun();
-    const r = zone >= 0 ? zoneRange(zone, run.hard) : null;
-    const name = r ? `${ZONES[zone].name}${run.hard ? '·困难' : ''} Lv${fmt(r.lo)}~${fmt(r.hi)}` : '小镇 · 安全';
+    const cell = cellAtPx(this.world, this.hero.x, this.hero.y - 1);
+    let name = '小镇 · 安全';
+    if (cell && cell.zone >= 0) {
+      const z = ZONES[cell.zone];
+      const tag = run.hard ? '·困难' : '';
+      if (cell.sub === LAIR) name = `${z.name}${tag} · ${z.boss.name}的巢`;
+      else if (cell.sub >= 0) {
+        const r = subRange(cell.zone, cell.sub, run.hard);
+        name = `${z.name}${tag}·${SUB_NAMES[cell.sub]} Lv${fmt(r.lo)}~${fmt(r.hi)}`;
+      } else name = `${z.name}${tag}`;
+    }
     this.hud.update(run, name, this.gauge / this.gaugeNeed);
   }
 }

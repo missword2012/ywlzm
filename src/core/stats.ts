@@ -34,13 +34,13 @@ export const PEARL_BLESSING = 0.15;
 export const PER_POINT: Record<StatKey, number> = { hp: 6, atk: 2, def: 2, agi: 1.5, luk: 1 };
 const HERO_BASE = { hp: 50, atk: 10, def: 5, agi: 0 };
 
-/** `bonus` is the extra fraction on all stats from pearls and upgrades (0.3 = +30%). */
+/** Flat gear stats are added to the base before pearls and percentages multiply. `bonus` is the extra fraction on all stats from pearls and upgrades (0.3 = +30%). */
 export function heroStats(alloc: Alloc, bonus: number, mods: Mods = emptyMods()): Fighter {
   const m = 1 + bonus;
   return {
-    maxHp: (HERO_BASE.hp + alloc.hp * PER_POINT.hp) * m * Math.max(0.1, 1 + mods.hpPct),
-    atk: (HERO_BASE.atk + alloc.atk * PER_POINT.atk) * m * Math.max(0.1, 1 + mods.atkPct),
-    def: (HERO_BASE.def + alloc.def * PER_POINT.def) * m * Math.max(0.1, 1 + mods.defPct),
+    maxHp: (HERO_BASE.hp + alloc.hp * PER_POINT.hp + mods.hp) * m * Math.max(0.1, 1 + mods.hpPct),
+    atk: (HERO_BASE.atk + alloc.atk * PER_POINT.atk + mods.atk) * m * Math.max(0.1, 1 + mods.atkPct),
+    def: (HERO_BASE.def + alloc.def * PER_POINT.def + mods.def) * m * Math.max(0.1, 1 + mods.defPct),
     agi: (HERO_BASE.agi + alloc.agi * PER_POINT.agi) * m,
     comboBonus: mods.combo,
     critBonus: mods.crit,
@@ -62,11 +62,12 @@ export function monsterStats(level: number, mult: StatMult): Fighter {
 export const expForLevel = (level: number): number => 10 * (level - 1) ** 2;
 export const levelFromExp = (exp: number): number => 1 + Math.floor(Math.sqrt(exp / 10));
 /**
- * Exp per win is k * monsterLevel². With k = 26, beating a monster of your own level multiplies
- * your level by about 1.9 (sqrt(1 + 26/10)). Tuned with `npm run sim`; mutable only so the
+ * Exp per win is k * monsterLevel². With k = 13, beating a monster of your own level multiplies
+ * your level by about 1.5 (sqrt(1 + 13/10)). Lower than it used to be because map blocks let a
+ * player pick monsters close to their own level. Tuned with `npm run sim`; mutable only so the
  * report can try other values.
  */
-export const expTuning = { k: 26 };
+export const expTuning = { k: 13 };
 export const expReward = (monsterLevel: number, bonus: number): number => expTuning.k * monsterLevel ** 2 * bonus;
 
 export function goldReward(monsterLevel: number, bonus: number, luk: number, heroLevel: number): number {
@@ -74,11 +75,14 @@ export function goldReward(monsterLevel: number, bonus: number, luk: number, her
   return Math.ceil((2 + monsterLevel * 1.5) * bonus * luckMult);
 }
 
-export type Preset = 'balanced' | 'attack';
-export const PRESET_LABEL: Record<Preset, string> = { balanced: '稳健 2:1:1', attack: '进攻 1:2:1' };
+export type Preset = 'balanced' | 'attack' | 'treasure';
+export const PRESETS: Preset[] = ['balanced', 'attack', 'treasure'];
+export const PRESET_LABEL: Record<Preset, string> = { balanced: '稳健 2:1:1', attack: '进攻 1:2:1', treasure: '寻宝 2:2:1+幸运2' };
 const PRESET_WEIGHTS: Record<Preset, Partial<Alloc>> = {
   balanced: { hp: 2, atk: 1, def: 1 },
   attack: { hp: 1, atk: 2, def: 1 },
+  /** A third of the points into luck for better drops. */
+  treasure: { hp: 2, atk: 2, def: 1, luk: 2 },
 };
 
 /** Splits `points` by the preset's weights (hp:atk:def). Leftovers from rounding go to the first weighted stat. */
