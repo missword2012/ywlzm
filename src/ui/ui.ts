@@ -373,6 +373,8 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
     panel.append(remain);
 
     const rows = new Map<StatKey, { value: HTMLElement; add: HTMLElement }>();
+    /** Buttons that hand out points; greyed out while none are left. */
+    const giveBtns: HTMLButtonElement[] = [];
     const table = h('div', 'alloc');
     for (const k of STAT_KEYS) {
       const row = h('div', 'alloc-row');
@@ -382,14 +384,13 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
         pending[k] += Math.max(0, Math.min(left(), n));
         refresh();
       };
-      row.append(
-        h('span', 'alloc-label', STAT_LABEL[k]),
-        value,
-        add,
+      const btns = [
         button('+1', () => give(1), 'btn tiny'),
         button('+25%', () => give(Math.max(1, Math.floor(left() * 0.25))), 'btn tiny'),
         button('全部', () => give(left()), 'btn tiny'),
-      );
+      ];
+      giveBtns.push(...btns);
+      row.append(h('span', 'alloc-label', STAT_LABEL[k]), value, add, ...btns);
       rows.set(k, { value, add });
       table.append(row);
     }
@@ -403,19 +404,19 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
     );
 
     const presets = h('div', 'row');
-    (Object.keys(PRESET_LABEL) as Preset[]).forEach((p) =>
-      presets.append(
-        button(
-          PRESET_LABEL[p],
-          () => {
-            const add = splitByPreset(left(), p);
-            for (const k of STAT_KEYS) pending[k] += add[k];
-            refresh();
-          },
-          'btn small',
-        ),
-      ),
-    );
+    (Object.keys(PRESET_LABEL) as Preset[]).forEach((p) => {
+      const b = button(
+        PRESET_LABEL[p],
+        () => {
+          const add = splitByPreset(left(), p);
+          for (const k of STAT_KEYS) pending[k] += add[k];
+          refresh();
+        },
+        'btn small',
+      );
+      giveBtns.push(b);
+      presets.append(b);
+    });
     presets.append(
       button(
         '重置',
@@ -451,7 +452,8 @@ export function openAlloc(run: Run, meta: MetaSave, onDone: () => void): void {
     );
 
     function refresh() {
-      remain.textContent = `可用点数 ${fmt(left())}`;
+      remain.textContent = run.sp > 0 ? `可用点数 ${fmt(left())}` : '暂时没有属性点，打怪升级后再来';
+      for (const b of giveBtns) b.disabled = left() <= 0;
       const sum = emptyAlloc();
       for (const k of STAT_KEYS) sum[k] = run.alloc[k] + pending[k];
       const s = run.heroStats(sum);
@@ -506,6 +508,11 @@ export function openBattleResult(summary: BattleSummary, enemyName: string, onCo
       box.append(icon(`pearl_${summary.newPearl}`, 'pearl big'), h('div', '', `得到了「${z.boss.pearlName}」${hard ? '（困难）' : ''}！`));
       box.append(h('div', 'note', hard ? '每颗困难宝珠永久提升全属性 10%' : '每颗宝珠永久提升全属性 15%'));
       panel.append(box);
+    }
+    const run = state.run;
+    if (run) {
+      // Shop / gear opens on top of the result; closing it comes back here.
+      panel.append(button('● 商店 / 装备', () => openGear(run, () => saveMeta(state.meta)), 'btn small candy'));
     }
     panel.append(button('继续', () => (close(), onContinue()), 'btn big'));
     if (summary.newPearl !== null) {

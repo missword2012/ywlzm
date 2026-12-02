@@ -341,7 +341,8 @@ export class MapScene extends Phaser.Scene {
 
   private openAllocation(): void {
     const run = requireRun();
-    if (this.busy || run.sp <= 0) return;
+    // Opens even with 0 points: the panel shows current stats and holds the auto-allocate switch.
+    if (this.busy || isModalOpen()) return;
     this.busy = true;
     openAlloc(run, state.meta, () => {
       this.busy = false;
@@ -350,7 +351,7 @@ export class MapScene extends Phaser.Scene {
   }
 
   private openGearPanel(): void {
-    if (this.busy) return;
+    if (this.busy || isModalOpen()) return;
     this.busy = true;
     openGear(requireRun(), () => {
       saveMeta(state.meta);
